@@ -36,6 +36,32 @@ static uint32_t toLocalTime(uint32_t utc, const NodePrefs* prefs) {
   if (prefs->ui_dst && isUSDaylightSaving(DateTime(local))) local += 3600;
   return local;
 }
+// time zones offered on the Time zone page, US zones first so they're a press or two away
+static const float TZ_LIST[] = {
+  -8, -7, -6, -5, -9, -10, -4, -3.5f,
+  -3, -2, -1, 0, 1, 2, 3, 3.5f, 4, 4.5f, 5, 5.5f, 5.75f, 6, 6.5f, 7, 8, 9, 9.5f, 10, 10.5f, 11, 12, 13, 14,
+  -12, -11,
+};
+static float nextTimeZone(float current) {
+  const int n = sizeof(TZ_LIST) / sizeof(TZ_LIST[0]);
+  for (int i = 0; i < n; i++) {
+    if (TZ_LIST[i] == current) return TZ_LIST[(i + 1) % n];
+  }
+  return TZ_LIST[0];
+}
+static void formatTimeZone(float tz, char* out, size_t n) {
+  if (tz == -8) { snprintf(out, n, "Pacific"); return; }
+  if (tz == -7) { snprintf(out, n, "Mountain"); return; }
+  if (tz == -6) { snprintf(out, n, "Central"); return; }
+  if (tz == -5) { snprintf(out, n, "Eastern"); return; }
+  if (tz == -9) { snprintf(out, n, "Alaska"); return; }
+  if (tz == -10) { snprintf(out, n, "Hawaii"); return; }
+  int mins = (int)(tz * 60 + (tz < 0 ? -0.5f : 0.5f));
+  int a = mins < 0 ? -mins : mins;
+  if (a % 60) snprintf(out, n, "UTC%c%d:%02d", mins < 0 ? '-' : '+', a / 60, a % 60);
+  else snprintf(out, n, mins == 0 ? "UTC" : "UTC%c%d", mins < 0 ? '-' : '+', a / 60);
+}
+
 // "7:25" / "19:25" (am_pm gets "AM"/"PM" or "" in 24-hour mode)
 static void formatClock(const DateTime& dt, bool h24, char* hhmm, size_t n, const char** am_pm) {
   if (h24) {
@@ -187,6 +213,7 @@ class HomeScreen : public UIScreen {
 #if UI_THEMES
     THEME,
     CLOCK_FMT,
+    TIME_ZONE,
   #ifdef UI_CHARGE_CLOCK
     CHARGE_CLOCK,
     SCREEN_FLIP,
@@ -771,6 +798,10 @@ public:
     } else if (_page == HomePage::CLOCK_FMT) {
       static const char* fmt_names[] = { "12h + DST", "12h", "24h + DST", "24h" };
       renderSettingPage(display, "Clock", fmt_names[(_node_prefs->ui_clock24 ? 2 : 0) + (_node_prefs->ui_dst ? 0 : 1)]);
+    } else if (_page == HomePage::TIME_ZONE) {
+      char tz[24];
+      formatTimeZone(_node_prefs->tz_offset, tz, sizeof(tz));
+      renderSettingPage(display, "Time zone", tz);
   #ifdef UI_CHARGE_CLOCK
     } else if (_page == HomePage::CHARGE_CLOCK) {
       static const char* cc_names[] = { "Off", "Wide", "Tall" };
@@ -876,6 +907,11 @@ public:
       int s = ((_node_prefs->ui_clock24 ? 2 : 0) + (_node_prefs->ui_dst ? 0 : 1) + 1) % 4;
       _node_prefs->ui_clock24 = s >= 2;
       _node_prefs->ui_dst = (s % 2) == 0;
+      _task->getMesh()->savePrefs();
+      return true;
+    }
+    if (c == KEY_ENTER && _page == HomePage::TIME_ZONE) {
+      _node_prefs->tz_offset = nextTimeZone(_node_prefs->tz_offset);
       _task->getMesh()->savePrefs();
       return true;
     }
