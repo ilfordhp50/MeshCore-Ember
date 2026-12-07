@@ -306,7 +306,18 @@ static void formatFixAge(char* buf, size_t size, uint32_t seconds) {
 struct AdvertPath {
   char    name[32];
   uint32_t recv_timestamp;
+#if UI_THEMES
+  uint8_t key[4];       // public key prefix, so a node heard again updates its row
+  uint8_t type;         // ADV_TYPE_*
+  uint8_t hops;         // 0 = heard directly
+  int16_t rssi;         // signal of the last hop
+#endif
 };
+#if UI_THEMES
+  #define RECENT_KEEP 8   // graphical Recent page: up to 5 shown, newest first, one row per node
+#else
+  #define RECENT_KEEP UI_RECENT_LIST_SIZE
+#endif
 
 class HomeScreen : public UIScreen {
   enum HomePage {
@@ -352,7 +363,7 @@ class HomeScreen : public UIScreen {
   uint8_t _page;
   bool _shutdown_init;
   int recent_next_idx;
-  AdvertPath recent[UI_RECENT_LIST_SIZE];
+  AdvertPath recent[RECENT_KEEP];
 #if UI_DISCOVER_SCREEN
   DiscoveredNode discovered[DISCOVERED_NODES_TABLE_SIZE]; // not circular, latest discovered nodes are not kept
   uint32_t disc_node_req_tag = 0;
@@ -372,6 +383,276 @@ class HomeScreen : public UIScreen {
     display.setColor(UIColor::secondary_txt);
     display.drawTextCentered(display.width() / 2, 64 - 11, "change: " PRESS_LABEL);
   }
+#endif
+
+#if UI_THEMES
+  // ---- graphical Radio / GPS / Recent pages, drawn in panel pixels below the header ----
+  static ColorVal mix565(ColorVal a, ColorVal b, int num, int den) {
+    int r = ((a >> 11) & 31) + ((((b >> 11) & 31) - ((a >> 11) & 31)) * num) / den;
+    int g = ((a >> 5) & 63) + ((((b >> 5) & 63) - ((a >> 5) & 63)) * num) / den;
+    int bl = (a & 31) + (((b & 31) - (a & 31)) * num) / den;
+    return (ColorVal)((r << 11) | (g << 5) | bl);
+  }
+  #define GP_GOOD  RGB565(0x50,0xDC,0x78)
+  #define GP_FAIR  RGB565(0xFA,0xD2,0x3C)
+  #define GP_POOR  RGB565(0xF0,0x5A,0x50)
+  #define GP_PILLTXT RGB565(0x10,0x10,0x10)
+  #define GP_TOP   36        // first free panel row below the page dots (active dot ends at row 34)
+  ColorVal gpCard()  { return mix565(UIColor::window_bkg, UIColor::primary_txt, 1, 7); }
+  ColorVal gpTrack() { return mix565(UIColor::window_bkg, UIColor::secondary_txt, 1, 2); }
+
+  // signal bars: n bars, 'lit' of them in col, the rest in the track colour
+  void gpBars(ST7789Display& d, int x, int bottom, int n, int lit, ColorVal col, int w, int step, int h0, int dh) {
+    for (int i = 0; i < n; i++) {
+      d.setColor(i < lit ? col : gpTrack());
+      int h = h0 + i * dh;
+      d.canvasFill(x + i * step, bottom - h + 1, w, h);
+    }
+  }
+  // ASCII copy of a name, shortened with ".." until it fits max_w pixels
+  void gpFitText(ST7789Display& d, char* out, size_t n, const char* src, const uint8_t* font, int max_w) {
+    char tmp[34];
+    StrHelper::strncpy(tmp, src, sizeof(tmp));
+    for (char* p = tmp; *p; p++) if ((uint8_t)*p >= 0x80 || (uint8_t)*p < 0x20) *p = '?';
+    int len = strlen(tmp);
+    StrHelper::strncpy(out, tmp, n);
+    while (len > 1 && d.canvasTextWidth(out, font) > max_w) {
+      tmp[--len] = 0;
+      snprintf(out, n, "%s..", tmp);
+    }
+  }
+
+  void renderRadioG(ST7789Display& d) {
+    char b[24];
+    const int W = 240;
+    // frequency
+    snprintf(b, sizeof(b), "%.3f", _node_prefs->freq);
+    d.setColor(UIColor::primary_txt);
+    int fw = d.canvasText(4, GP_TOP, b, ArialMT_Plain_24);
+    d.setColor(UIColor::secondary_txt);
+    d.canvasText(4 + fw + 4, GP_TOP + 12, "MHz", ArialMT_Plain_10);
+    // TX power, with a bar meter (22 dBm = full)
+    d.canvasText(152, GP_TOP, "TX power", ArialMT_Plain_10);
+    snprintf(b, sizeof(b), "%d dBm", _node_prefs->tx_power_dbm);
+    d.setColor(UIColor::primary_txt);
+    d.canvasText(152, GP_TOP + 11, b, ArialMT_Plain_16);
+    int tx = _node_prefs->tx_power_dbm;
+    int lit = tx <= 0 ? 0 : (tx * 8 + 21) / 22;
+    if (lit > 8) lit = 8;
+    gpBars(d, 152, GP_TOP + 57, 8, lit, UIColor::corp_blue, 7, 10, 5, 2);
+    // BW / SF / CR tiles
+    char bw[12];
+    snprintf(bw, sizeof(bw), "%.1f", _node_prefs->bw);
+    int bl = strlen(bw);
+    if (bl > 2 && bw[bl - 1] == '0' && bw[bl - 2] == '.') bw[bl - 2] = 0;   // 125.0 -> 125
+    StrHelper::strncpy(b, bw, sizeof(b));
+    char sf[6], cr[8];
+    snprintf(sf, sizeof(sf), "%d", _node_prefs->sf);
+    snprintf(cr, sizeof(cr), "4/%d", _node_prefs->cr);
+    const char* lab[3] = { "BW kHz", "SF", "CR" };
+    const char* val[3] = { b, sf, cr };
+    for (int i = 0; i < 3; i++) {
+      int x = 4 + i * 48;
+      d.setColor(gpCard());
+      d.canvasRoundRect(x, GP_TOP + 29, 44, 31, 4, true);
+      d.setColor(UIColor::secondary_txt);
+      d.canvasText(x + 22, GP_TOP + 29, lab[i], ArialMT_Plain_10, 1);
+      d.setColor(UIColor::primary_txt);
+      d.canvasText(x + 22, GP_TOP + 40, val[i], ArialMT_Plain_16, 1);
+    }
+    // noise floor: value, a gauge (-130 quiet .. -90 noisy) and the last 10 minutes
+    int nf = radio_driver.getNoiseFloor();
+    int gy = GP_TOP + 62;
+    d.setColor(UIColor::secondary_txt);
+    d.canvasText(4, gy, "Noise floor", ArialMT_Plain_10);
+    d.setColor(UIColor::primary_txt);
+    if (nf < 0) snprintf(b, sizeof(b), "%d dBm", nf); else StrHelper::strncpy(b, "--", sizeof(b));
+    d.canvasText(W - 4, gy, b, ArialMT_Plain_10, 2);
+    int bx0 = 4, bx1 = W - 4, by = gy + 14;
+    int z1 = bx0 + (bx1 - bx0) * 18 / 40, z2 = bx0 + (bx1 - bx0) * 28 / 40;   // -112, -102 dBm
+    d.setColor(GP_GOOD); d.canvasFill(bx0, by, z1 - bx0, 4);
+    d.setColor(GP_FAIR); d.canvasFill(z1, by, z2 - z1, 4);
+    d.setColor(GP_POOR); d.canvasFill(z2, by, bx1 - z2, 4);
+    if (nf < 0) {
+      int v = nf < -130 ? -130 : nf > -90 ? -90 : nf;
+      int mx = bx0 + (bx1 - bx0) * (v + 130) / 40;
+      d.setColor(UIColor::primary_txt);
+      for (int r = 0; r < 4; r++) d.canvasFill(mx - r, by + 5 + r, 2 * r + 1, 1);   // little up-arrow
+    }
+    int8_t hist[60];
+    int n = _task->noiseHistory(hist, 60);
+    int top = by + 10, bot = 134;
+    if (n < 2) {
+      d.setColor(UIColor::secondary_txt);
+      d.canvasText(W / 2, top - 1, "collecting history...", ArialMT_Plain_10, 1);
+    } else {
+      int lo = hist[0], hi = hist[0];
+      for (int i = 1; i < n; i++) { if (hist[i] < lo) lo = hist[i]; if (hist[i] > hi) hi = hist[i]; }
+      if (hi - lo < 10) { int mid = (hi + lo) / 2; lo = mid - 5; hi = mid + 5; }
+      d.setColor(UIColor::corp_blue);
+      int px = 0, py = 0;
+      for (int i = 0; i < n; i++) {
+        int x = bx1 - (n - 1 - i) * (bx1 - bx0) / 59;
+        int y = bot - (hist[i] - lo) * (bot - top) / (hi - lo);
+        if (i > 0) d.canvasLine(px, py, x, y);
+        px = x; py = y;
+      }
+    }
+  }
+
+  void renderRecentG(ST7789Display& d) {
+    int order[RECENT_KEEP], n = 0;
+    for (int i = 0; i < RECENT_KEEP; i++) {          // newest first
+      if (recent[i].name[0] == 0) continue;
+      int j = n++;
+      while (j > 0 && recent[order[j - 1]].recv_timestamp < recent[i].recv_timestamp) { order[j] = order[j - 1]; j--; }
+      order[j] = i;
+    }
+    if (n == 0) {
+      d.setColor(UIColor::secondary_txt);
+      d.canvasText(120, 70, "No recent adverts", ArialMT_Plain_16, 1);
+      return;
+    }
+    uint32_t now = _rtc->getCurrentTime();
+    for (int r = 0; r < n && r < 5; r++) {
+      const AdvertPath* a = &recent[order[r]];
+      int y = GP_TOP + r * 19;
+      if ((r & 1) == 0) { d.setColor(gpCard()); d.canvasFill(0, y, 240, 19); }
+      // type icon
+      int ix = 4;
+      d.setColor(UIColor::corp_blue);
+      if (a->type == ADV_TYPE_REPEATER) {
+        d.canvasLine(ix + 1, y + 17, ix + 6, y + 4); d.canvasLine(ix + 11, y + 17, ix + 6, y + 4);
+        d.canvasLine(ix + 3, y + 12, ix + 9, y + 12);
+        d.canvasFillEllipse(ix + 4, y + 1, ix + 8, y + 5);
+      } else if (a->type == ADV_TYPE_ROOM) {
+        float xs[3] = { (float)ix, (float)ix + 6, (float)ix + 12 }, ys[3] = { (float)y + 9, (float)y + 2, (float)y + 9 };
+        d.canvasFillPolygon(xs, ys, 3);
+        d.canvasFill(ix + 2, y + 9, 9, 8);
+      } else if (a->type == ADV_TYPE_SENSOR) {
+        d.canvasFillEllipse(ix + 1, y + 4, ix + 11, y + 14);
+        d.setColor((r & 1) == 0 ? gpCard() : UIColor::window_bkg);
+        d.canvasFillEllipse(ix + 4, y + 7, ix + 8, y + 11);
+      } else {
+        d.canvasFillEllipse(ix + 3, y + 2, ix + 9, y + 8);
+        d.canvasRoundRect(ix + 1, y + 10, 11, 8, 3, true);
+      }
+      // age pill: green under 5 min, yellow under 30, grey after
+      char age[8];
+      uint32_t secs = (now > a->recv_timestamp) ? now - a->recv_timestamp : 0;
+      if (secs < 60) snprintf(age, sizeof(age), "%lus", (unsigned long)secs);
+      else if (secs < 3600) snprintf(age, sizeof(age), "%lum", (unsigned long)(secs / 60));
+      else if (secs < 100UL * 3600) snprintf(age, sizeof(age), "%luh", (unsigned long)(secs / 3600));
+      else snprintf(age, sizeof(age), "%lud", (unsigned long)(secs / 86400));
+      int aw = d.canvasTextWidth(age, ArialMT_Plain_10) + 10;
+      int px = 236 - aw;
+      d.setColor(secs < 300 ? GP_GOOD : secs < 1800 ? GP_FAIR : gpTrack());
+      d.canvasRoundRect(px, y + 3, aw, 15, 7, true);
+      d.setColor(secs < 1800 ? GP_PILLTXT : UIColor::primary_txt);
+      d.canvasText(px + aw / 2, y + 4, age, ArialMT_Plain_10, 1);
+      // signal bars when heard directly; hop count when it came through repeaters
+      int sx;
+      if (a->hops == 0) {
+        sx = px - 6 - 19;
+        int bars = a->rssi == 0 ? 0 : a->rssi > -80 ? 4 : a->rssi > -95 ? 3 : a->rssi > -108 ? 2 : 1;
+        gpBars(d, sx, y + 16, 4, bars, bars >= 3 ? GP_GOOD : bars == 2 ? GP_FAIR : GP_POOR, 3, 5, 4, 3);
+      } else {
+        char h[10];
+        snprintf(h, sizeof(h), "%d hop%s", a->hops, a->hops == 1 ? "" : "s");
+        d.setColor(UIColor::secondary_txt);
+        int hw = d.canvasText(px - 6, y + 4, h, ArialMT_Plain_10, 2);
+        sx = px - 6 - hw;
+      }
+      char name[36];
+      gpFitText(d, name, sizeof(name), a->name, ArialMT_Plain_16, sx - 6 - 20);
+      d.setColor(UIColor::primary_txt);
+      d.canvasText(20, y, name, ArialMT_Plain_16);
+    }
+  }
+
+#if ENV_INCLUDE_GPS == 1
+  void renderGpsG(ST7789Display& d) {
+    LocationProvider* nmea = sensors.getLocationProvider();
+    char buf[40], b2[24];
+    bool gps_state = _task->getGPSState();
+    bool hw_gps_state = nmea != NULL && nmea->isHardwareEnabled();
+    uint32_t period = nmea != NULL ? nmea->getGpsPeriod() : 0;
+    bool hasFix = false;
+    char age[12] = "";
+    if (nmea != NULL) {
+      uint32_t fix_age = nmea->getLastFixAge();
+      if (fix_age != UINT32_MAX) { formatFixAge(age, sizeof(age), fix_age); hasFix = true; }
+    }
+    bool on = gps_state && !(nmea != NULL && nmea->hasHardwareEnableState() && gps_state != hw_gps_state);
+    if (nmea != NULL && nmea->hasHardwareEnableState() && gps_state != hw_gps_state) {
+      strcpy(buf, gps_state ? "gps off (hw)" : "gps off (sw)");
+    } else if (!gps_state) {
+      strcpy(buf, "gps off");
+    } else if (period == 0) {
+      strcpy(buf, "gps on");
+    } else {
+      char per[12];
+      formatGpsPeriod(per, sizeof(per), period);
+      snprintf(buf, sizeof(buf), "%s (%s)", nmea != NULL && nmea->isActive() ? "active" : "sleep", per);
+    }
+    // status line
+    ColorVal dot = nmea == NULL ? GP_POOR : !on ? gpTrack() : hasFix ? GP_GOOD : GP_FAIR;
+    const char* title = nmea == NULL ? "No GPS" : !on ? "GPS off" : hasFix ? "GPS fix" : "Searching";
+    d.setColor(dot);
+    d.canvasFillEllipse(4, GP_TOP + 4, 15, GP_TOP + 15);
+    d.setColor(UIColor::primary_txt);
+    d.canvasText(21, GP_TOP, title, ArialMT_Plain_16);
+    if (hasFix) {
+      snprintf(b2, sizeof(b2), "updated %s ago", age);
+      d.setColor(UIColor::secondary_txt);
+      d.canvasText(236, GP_TOP + 4, b2, ArialMT_Plain_10, 2);
+    }
+    if (nmea == NULL) {
+      d.setColor(UIColor::secondary_txt);
+      d.canvasText(120, 70, "Can't access GPS", ArialMT_Plain_16, 1);
+      return;
+    }
+    // satellites
+    int sats = nmea->satellitesCount();
+    int cy = GP_TOP + 22;
+    d.setColor(gpCard());
+    d.canvasRoundRect(4, cy, 70, 60, 4, true);
+    snprintf(b2, sizeof(b2), "%d", sats);
+    d.setColor(UIColor::primary_txt);
+    d.canvasText(39, cy, b2, ArialMT_Plain_24, 1);
+    d.setColor(UIColor::secondary_txt);
+    d.canvasText(39, cy + 27, "satellites", ArialMT_Plain_10, 1);
+    int sb = sats <= 0 ? 0 : sats < 4 ? 1 : sats < 7 ? 2 : sats < 10 ? 3 : sats < 13 ? 4 : 5;
+    gpBars(d, 14, cy + 55, 5, sb, sb >= 3 ? GP_GOOD : sb == 2 ? GP_FAIR : GP_POOR, 7, 11, 3, 2);
+    // position
+    d.setColor(gpCard());
+    d.canvasRoundRect(80, cy, 156, 60, 4, true);
+    if (hasFix) {
+      const char* lab[2] = { "LAT", "LON" };
+      double v[2] = { nmea->getLatitude() / 1000000., nmea->getLongitude() / 1000000. };
+      for (int i = 0; i < 2; i++) {
+        d.setColor(UIColor::secondary_txt);
+        d.canvasText(86, cy + 4 + i * 19, lab[i], ArialMT_Plain_10);
+        snprintf(b2, sizeof(b2), "%.4f", v[i]);
+        d.setColor(UIColor::primary_txt);
+        d.canvasText(230, cy + 1 + i * 19, b2, ArialMT_Plain_16, 2);
+      }
+      float mx[5] = { 86, 92, 95, 97, 102 }, my[5] = { (float)cy + 55, (float)cy + 45, (float)cy + 50, (float)cy + 48, (float)cy + 55 };
+      d.setColor(UIColor::corp_blue);
+      d.canvasFillPolygon(mx, my, 5);
+      snprintf(b2, sizeof(b2), "%.0f m", nmea->getAltitude() / 1000.);
+      d.setColor(UIColor::primary_txt);
+      d.canvasText(230, cy + 39, b2, ArialMT_Plain_16, 2);
+    } else {
+      d.setColor(UIColor::secondary_txt);
+      d.canvasText(158, cy + 22, on ? "Waiting for fix" : "GPS is off", ArialMT_Plain_10, 1);
+    }
+    // mode and how to toggle
+    d.setColor(UIColor::secondary_txt);
+    d.canvasText(4, 121, buf, ArialMT_Plain_10);
+    d.canvasText(236, 121, "toggle: " PRESS_LABEL, ArialMT_Plain_10, 2);
+  }
+#endif
 #endif
 
   void renderBatteryIndicator(DisplayDriver& display, uint16_t batteryMilliVolts) {
@@ -474,6 +755,25 @@ public:
     recent_next_idx = 0;
   }
 
+#if UI_THEMES
+  void addToRecents(ContactInfo &contact, uint8_t hops = 0, int16_t rssi = 0) {
+    // same node again: update its row; otherwise reuse an empty or the oldest row
+    int slot = -1, oldest = 0;
+    for (int i = 0; i < RECENT_KEEP; i++) {
+      if (recent[i].name[0] && memcmp(recent[i].key, contact.id.pub_key, 4) == 0) { slot = i; break; }
+      if (recent[oldest].name[0] && (!recent[i].name[0] || recent[i].recv_timestamp < recent[oldest].recv_timestamp))
+        oldest = i;
+    }
+    AdvertPath* p = &recent[slot >= 0 ? slot : oldest];
+    StrHelper::strncpy(p->name, contact.name, sizeof(p->name));
+    if (p->name[0] == 0) StrHelper::strncpy(p->name, "?", sizeof(p->name));
+    memcpy(p->key, contact.id.pub_key, 4);
+    p->recv_timestamp = _rtc->getCurrentTime();
+    p->type = contact.type;
+    p->hops = hops;
+    p->rssi = rssi;
+  }
+#else
   void addToRecents(ContactInfo &contact) {
     auto p = &recent[recent_next_idx];
     recent_next_idx = (recent_next_idx + 1) % UI_RECENT_LIST_SIZE;
@@ -481,6 +781,7 @@ public:
     StrHelper::strncpy(p->name, contact.name, sizeof(p->name));
     p->recv_timestamp = _rtc->getCurrentTime();
   }
+#endif
 
 #if UI_DISCOVER_SCREEN
   bool sendDiscoverRequest() {
@@ -673,6 +974,9 @@ public:
         }
       }
     } else if (_page == HomePage::RECENT) {
+#if UI_THEMES
+      renderRecentG((ST7789Display&) display);
+#else
       display.setColor(UIColor::primary_txt);
       int y = 20;
       for (int i = 0, k = recent_next_idx; i < UI_RECENT_LIST_SIZE; i++, k = (k + 1) % UI_RECENT_LIST_SIZE) {
@@ -700,7 +1004,11 @@ public:
       if (y == 20) {
         display.drawTextCentered(display.width() / 2, 32, "No recent adverts");
       }
+#endif
     } else if (_page == HomePage::RADIO) {
+#if UI_THEMES
+      renderRadioG((ST7789Display&) display);
+#else
       display.setColor(UIColor::primary_txt);
       display.setTextSize(1);
       // freq / sf
@@ -719,6 +1027,7 @@ public:
       display.setCursor(0, 53);
       sprintf(tmp, "Noise floor: %d", radio_driver.getNoiseFloor());
       display.print(tmp);
+#endif
 #ifdef BLE_PIN_CODE
     } else if (_page == HomePage::BLUETOOTH) {
       display.setColor(UIColor::corp_blue);
@@ -736,6 +1045,9 @@ public:
       display.drawTextCentered(display.width() / 2, 64 - 11, "advert: " PRESS_LABEL);
 #if ENV_INCLUDE_GPS == 1
     } else if (_page == HomePage::GPS) {
+  #if UI_THEMES
+      renderGpsG((ST7789Display&) display);
+  #else
       LocationProvider* nmea = sensors.getLocationProvider();
       char buf[50];
       int y = 18;
@@ -795,6 +1107,7 @@ public:
         display.drawTextRightAlign(display.width()-1, y, buf);
         y = y + 12;
       }
+  #endif
 #endif
 #if UI_SENSORS_PAGE == 1
     } else if (_page == HomePage::SENSORS) {
@@ -1885,7 +2198,11 @@ void UITask::onDiscoveredContact(ContactInfo &contact, bool is_new, uint8_t path
     notify(UIEventType::newContactMessage);
   }
 
+#if UI_THEMES
+  ((HomeScreen *) home)->addToRecents(contact, path_len & 63, (int16_t) radio_driver.getLastRSSI());
+#else
   ((HomeScreen *) home)->addToRecents(contact);
+#endif
 #if UI_THEMES
   trackHeard(contact);
   if (curr == charge_clock) _next_refresh = 0;
@@ -1965,6 +2282,17 @@ bool UITask::isButtonPressed() const {
 
 void UITask::loop() {
   char c = 0;
+#if UI_THEMES
+  if ((long)(millis() - _nf_next_at) >= 0) {           // noise floor history for the Radio page
+    _nf_next_at = millis() + 10000;
+    int nf = radio_driver.getNoiseFloor();
+    if (nf < 0 && nf > -150) {                          // 0 = not measured yet
+      _nf_hist[_nf_head] = (int8_t)nf;
+      _nf_head = (_nf_head + 1) % NF_HIST;
+      if (_nf_n < NF_HIST) _nf_n++;
+    }
+  }
+#endif
 #if UI_HAS_JOYSTICK
   int ev = user_btn.check();
   if (_locked) ev = handleLocked(ev, KEY_ENTER);

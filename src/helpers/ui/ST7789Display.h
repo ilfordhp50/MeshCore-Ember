@@ -116,6 +116,7 @@ public:
   void canvasGlyphLayers(int x, int y, const char* str, const uint8_t* font, uint8_t align,
                          int n, const uint8_t* fx, const uint8_t* r, const ColorVal* cols);
   void canvasFillEllipse(int x0, int y0, int x1, int y1);
+  void canvasLine(int x0, int y0, int x1, int y1);   // 1 px line in the current colour
   void canvasFillPolygon(const float* xs, const float* ys, int n);
   void canvasRoundRect(int x, int y, int w, int h, int r, bool fill);
 #endif

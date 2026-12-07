@@ -109,6 +109,10 @@ class UITask : public AbstractUITask {
   uint8_t _fade_from = 255;
   unsigned long _fade_start = 0;
   UIScreen* _prev_screen = NULL;
+  static const int NF_HIST = 60;           // 10 minutes at one sample per 10 s
+  int8_t  _nf_hist[NF_HIST];
+  uint8_t _nf_n = 0, _nf_head = 0;
+  unsigned long _nf_next_at = 0;
   uint8_t _led_level = 0;
   bool onMessageWhileCharging();
   void fadeInFromDark();
@@ -145,6 +149,12 @@ public:
   void enterChargeClock();
   void exitChargeClock();
   int  heardLastHour() const;
+  // noise floor history for the Radio page: one sample every 10 s, oldest first
+  int  noiseHistory(int8_t* out, int max) const {
+    int n = _nf_n < max ? _nf_n : max;
+    for (int i = 0; i < n; i++) out[i] = _nf_hist[(_nf_head + NF_HIST - n + i) % NF_HIST];
+    return n;
+  }
   const char* lastHeardName() const { return _last_heard_name; }
   int  lastHeardRssi() const { return _last_heard_rssi; }
   NodePrefs* getPrefs() const { return _node_prefs; }

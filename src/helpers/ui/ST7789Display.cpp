@@ -434,6 +434,19 @@ void ST7789Display::canvasGlyphFx(int x, int y, const char* str, const uint8_t* 
   }
 }
 
+void ST7789Display::canvasLine(int x0, int y0, int x1, int y1) {
+  int dx = x1 > x0 ? x1 - x0 : x0 - x1, sx = x0 < x1 ? 1 : -1;
+  int dy = y1 > y0 ? y0 - y1 : y1 - y0, sy = y0 < y1 ? 1 : -1;
+  int err = dx + dy;
+  for (int n = 0; n < 1024; n++) {                 // bounded: canvas is at most 240 px across
+    if (x0 >= 0 && y0 >= 0 && x0 < canvasWidth() && y0 < canvasHeight()) canvasPlot(x0, y0, _cur);
+    if (x0 == x1 && y0 == y1) break;
+    int e2 = 2 * err;
+    if (e2 >= dy) { err += dy; x0 += sx; }
+    if (e2 <= dx) { err += dx; y0 += sy; }
+  }
+}
+
 void ST7789Display::canvasFillEllipse(int x0, int y0, int x1, int y1) {
   float cx = (x0 + x1) / 2.0f, cy = (y0 + y1) / 2.0f;
   float rx = (x1 - x0) / 2.0f + 0.5f, ry = (y1 - y0) / 2.0f + 0.5f;
