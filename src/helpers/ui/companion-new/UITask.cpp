@@ -171,6 +171,80 @@ public:
     dismiss_after = millis() + BOOT_SCREEN_MILLIS;
   }
 
+  long msLeft() const { return (long)(dismiss_after - millis()); }
+
+#if UI_THEMES && defined(ST7789_COLOR_FB)
+  // Ember boot screen: a flickering flame with a breathing glow, the Ember wordmark, and
+  // "built on MeshCore". Colours are registered in a fixed order every frame so only the
+  // flame's rows change between frames (and get sent to the panel).
+  int render(DisplayDriver& display) override {
+    ST7789Display& d = (ST7789Display&) display;
+    static const ColorVal FL[4] = { RGB565(0x6E,0x16,0x06), RGB565(0xE6,0x50,0x0A), RGB565(0xFF,0x96,0x28), RGB565(0xFF,0xE8,0xAA) };
+    static const ColorVal CORE_MID = RGB565(0xFF,0xC0,0x70), FL_MID = RGB565(0xF2,0x73,0x19);
+    // pick halo shades that sit between the theme background and the fire
+    ColorVal bg = UIColor::window_bkg;
+    auto mix = [](ColorVal a, ColorVal b, int num, int den) -> ColorVal {
+      int r = ((a >> 11) & 31) + ((((b >> 11) & 31) - ((a >> 11) & 31)) * num) / den;
+      int g = ((a >> 5) & 63) + ((((b >> 5) & 63) - ((a >> 5) & 63)) * num) / den;
+      int bl = (a & 31) + (((b & 31) - (a & 31)) * num) / den;
+      return (ColorVal)((r << 11) | (g << 5) | bl);
+    };
+    ColorVal HALO1 = mix(bg, FL[0], 1, 3), HALO2 = mix(bg, FL[0], 2, 3);
+    ColorVal pre[] = { bg, UIColor::primary_txt, UIColor::secondary_txt, FL[0], FL[1], FL[2], FL[3], CORE_MID, FL_MID, HALO1, HALO2 };
+    for (ColorVal c : pre) d.setColor(c);
+
+    float t = (float)(millis() % 3000) / 3000.0f * 6.2832f;
+    const float cx = 58, base = 86, s = 46;
+    // glow halo that breathes
+    float g = 0.5f + 0.5f * sinf(t * 2);
+    d.setColor(HALO1);
+    d.canvasFillEllipse((int)(cx - 36 - 4 * g), (int)(base - 58 - 4 * g), (int)(cx + 36 + 4 * g), (int)(base + 7 + 2 * g));
+    d.setColor(HALO2);
+    d.canvasFillEllipse((int)(cx - 27 - 3 * g), (int)(base - 47 - 3 * g), (int)(cx + 27 + 3 * g), (int)(base + 4));
+    // flame: four nested layers that sway, each a little out of step
+    static const float BX[13] = { 0, 0.22f, 0.42f, 0.50f, 0.42f, 0.20f, 0, -0.20f, -0.42f, -0.50f, -0.38f, -0.18f, -0.12f };
+    static const float BY[13] = { -1.0f, -0.62f, -0.30f, 0.05f, 0.36f, 0.52f, 0.56f, 0.52f, 0.36f, 0.05f, -0.22f, -0.12f, -0.55f };
+    static const float SC[4] = { 1.0f, 0.80f, 0.56f, 0.30f }, DY[4] = { 0, 0.07f, 0.17f, 0.27f };
+    for (int k = 0; k < 4; k++) {
+      float xs[13], ys[13];
+      for (int j = 0; j < 13; j++) {
+        float up = BY[j] < 0 ? -BY[j] : 0;
+        float sway = 0.10f * up * sinf(t * 3 + k * 0.7f) + 0.04f * up * sinf(t * 7 + j);
+        float stretch = 1 + 0.06f * up * sinf(t * 5 + k);
+        xs[j] = cx + (BX[j] + sway) * s * SC[k];
+        ys[j] = base - s * 0.56f + BY[j] * stretch * s * SC[k] + DY[k] * s;
+      }
+      ColorVal c = FL[k];
+      if (k == 3) c = sinf(t * 4) > 0.3f ? FL[3] : CORE_MID;          // core shimmers
+      if (k == 2 && sinf(t * 3 + 1) < -0.5f) c = FL_MID;
+      d.setColor(c);
+      d.canvasFillPolygon(xs, ys, 13);
+    }
+    d.setColor(FL[0]);                                                // bed of coals
+    d.canvasRoundRect((int)(cx - s * 0.55f), (int)base - 2, (int)(s * 1.1f), 6, 2, true);
+    d.setColor(sinf(t * 3) > 0 ? FL[2] : FL[1]);
+    d.canvasFill((int)(cx - s * 0.35f), (int)base - 1, (int)(s * 0.7f), 2);
+
+    d.setColor(UIColor::primary_txt);
+    d.canvasXbm(98, 34, ember_wordmark, EMBER_WORDMARK_W, EMBER_WORDMARK_H);
+    d.setColor(UIColor::secondary_txt);
+    d.canvasText(99, 70, "built on MeshCore", ArialMT_Plain_10);
+    char line[48], mc[16];
+    // "v1.19.0-ember0.3" -> "1.19.0"
+    const char* v = _version_info[0] == 'v' ? _version_info + 1 : _version_info;
+    int n = 0;
+    while (v[n] && v[n] != '-' && n < (int)sizeof(mc) - 1) { mc[n] = v[n]; n++; }
+    mc[n] = 0;
+#ifdef EMBER_VERSION
+    snprintf(line, sizeof(line), "Ember %s  |  MeshCore %s", EMBER_VERSION, mc);
+#else
+    snprintf(line, sizeof(line), "MeshCore %s", mc);
+#endif
+    d.canvasText(120, 98, line, ArialMT_Plain_16, 1);
+    d.canvasText(120, 118, _build_date, ArialMT_Plain_10, 1);
+    return 100;   // ~10 frames a second
+  }
+#else
   int render(DisplayDriver& display) override {
     // meshcore logo
     display.setColor(UIColor::corp_blue);
@@ -196,6 +270,7 @@ public:
 
     return 1000;
   }
+#endif
 
   void poll() override {
     if (millis() >= dismiss_after) {
@@ -861,8 +936,8 @@ public:
   #endif
   #ifdef UI_CHARGE_CLOCK
     } else if (_page == HomePage::CHARGE_CLOCK) {
-      static const char* cc_names[] = { "Off", "Wide", "Tall" };
-      renderSettingPage(display, "Charging clock", cc_names[_node_prefs->ui_charge_clock % 3]);
+      static const char* cc_names[] = { "Off", "Wide", "Tall", "Flip", "Tall flip", "Nixie", "Tall nixie" };
+      renderSettingPage(display, "Charging clock", cc_names[_node_prefs->ui_charge_clock % 7]);
     } else if (_page == HomePage::SCREEN_FLIP) {
       renderSettingPage(display, "Screen", _node_prefs->ui_flip ? "Upside down" : "Normal");
   #endif
@@ -974,8 +1049,8 @@ public:
     }
   #ifdef UI_CHARGE_CLOCK
     if (c == KEY_ENTER && _page == HomePage::CHARGE_CLOCK) {
-      // cycle: Wide -> Tall -> Off
-      _node_prefs->ui_charge_clock = (_node_prefs->ui_charge_clock + 1) % 3;
+      // cycle: Wide -> Tall -> Flip -> Tall flip -> Nixie -> Tall nixie -> Off
+      _node_prefs->ui_charge_clock = (_node_prefs->ui_charge_clock + 1) % 7;
       _task->savePrefsSoon();
       return true;
     }
@@ -1117,9 +1192,37 @@ public:
 #endif
 static constexpr uint32_t CC_MIN_VALID_EPOCH = 1735689600UL;   // 2025-01-01
 
+// clock styles (NodePrefs::ui_charge_clock)
+enum ChargeClockStyle : uint8_t { CC_OFF = 0, CC_WIDE, CC_TALL, CC_FLIP, CC_FLIP_TALL, CC_NIXIE, CC_NIXIE_TALL, CC_STYLE_COUNT };
+
+// nixie tube colours (fixed: real nixies are always orange)
+#define NX_BG       RGB565(0x08,0x05,0x04)
+#define NX_DEPTH1   RGB565(0x22,0x08,0x0E)
+#define NX_DEPTH2   RGB565(0x3A,0x0C,0x12)
+#define NX_MESH     RGB565(0x30,0x0E,0x0C)
+#define NX_MESH_LIT RGB565(0x78,0x24,0x0E)
+#define NX_GLASS    RGB565(0x46,0x28,0x28)
+#define NX_GLOW1    RGB565(0x6E,0x16,0x06)
+#define NX_GLOW2    RGB565(0xC8,0x3C,0x0A)
+#define NX_STROKE   RGB565(0xFF,0x82,0x1E)
+#define NX_CORE     RGB565(0xFF,0xE8,0xAA)
+#define NX_SOCKET   RGB565(0x1E,0x18,0x18)
+#define NX_AMBER    RGB565(0xD2,0x78,0x32)
+#define NX_DIM      RGB565(0x82,0x48,0x24)
+#define NX_GHOST    RGB565(0x34,0x14,0x10)
+
+#define CC_FLIP_ANIM_MS   360   // card flip on a minute change
+#define CC_NIXIE_ANIM_MS  560   // tube switch-over with a flicker
+#define CC_ANIM_FRAME_MS  40
+
 class ChargeClockScreen : public UIScreen {
   UITask* _task;
   mesh::RTCClock* _rtc;
+  char _shown[5] = "    ";     // digits currently on the cards/tubes (HHMM)
+  bool _have_shown = false;
+  char _from[5] = "    ";
+  unsigned long _anim_start = 0;
+  bool _animating = false;
 
   int battPercent() {
     int mv = _task->getBattMilliVolts();
@@ -1141,6 +1244,131 @@ class ChargeClockScreen : public UIScreen {
     }
   }
 
+  // envelope + unread count, right-aligned at x_right (dim at 0, bright when there's mail)
+  void drawMailBadge(ST7789Display& d, int x_right, int y, int msgs, ColorVal dim, ColorVal lit) {
+    char n[8];
+    snprintf(n, sizeof(n), "%d", msgs > 99 ? 99 : msgs);
+    d.setColor(msgs > 0 ? lit : dim);
+    int w = d.canvasTextWidth(n, ArialMT_Plain_16);
+    d.canvasText(x_right, y, n, ArialMT_Plain_16, 2);
+    d.canvasXbm(x_right - w - 20, y + 3, envelope_icon, 8, 8, 2);
+  }
+
+  void drawStatus(ST7789Display& d, int W, bool tall, int pct, bool full, int msgs,
+                  ColorVal bolt, ColorVal text, ColorVal dim, ColorVal lit, ColorVal accent) {
+    char line[16];
+    d.setColor(bolt);
+    d.canvasXbm(4, 3, full ? plug_icon : charging_icon, 8, 8, 2);
+    d.setColor(text);
+    snprintf(line, sizeof(line), full ? "Full" : "%d%%", pct);
+    d.canvasText(24, 1, line, ArialMT_Plain_16);
+    if (tall) {                              // battery icon at the right, mail badge before it
+      d.setColor(accent);
+      d.canvasRect(W - 32, 4, 24, 13);
+      d.canvasFill(W - 8, 8, 3, 5);
+      d.canvasFill(W - 30, 6, (20 * pct) / 100, 9);
+      drawMailBadge(d, W - 38, 1, msgs, dim, lit);
+    } else {
+      drawMailBadge(d, W - 4, 1, msgs, dim, lit);
+    }
+  }
+
+  // ---- flip cards ----
+  void drawCard(ST7789Display& d, int x, int y, int w, int h, char from, char to, float p,
+                const uint8_t* font, ColorVal card, ColorVal digit) {
+    char sf[2] = { from, 0 }, st[2] = { to, 0 };
+    int fh = pgm_read_byte(font + 1);
+    int gy = y + (h - fh) / 2;       // glyph top
+    int hy = y + h / 2;              // hinge
+    int sy = hy - gy;                // hinge, in glyph rows
+    int cx = x + w / 2;
+    d.setColor(card);
+    d.canvasRoundRect(x, y, w, h, 3, true);
+    d.setColor(digit);
+    if (p >= 1.0f || from == to) {
+      d.canvasTextRows(cx, st, font, 1, 0, fh, gy, gy + fh);
+    } else {
+      d.canvasTextRows(cx, st, font, 1, 0, sy, gy, hy);          // new top half, behind the flap
+      d.canvasTextRows(cx, sf, font, 1, sy, fh, hy, gy + fh);    // old bottom half
+      if (p < 0.5f) {                                            // old top half folding down
+        float k = 1.0f - p * 2.0f;
+        int top = hy - (int)((hy - y) * k);
+        d.setColor(card);
+        d.canvasFill(x + 1, top, w - 2, hy - top);
+        d.setColor(digit);
+        d.canvasTextRows(cx, sf, font, 1, 0, sy, hy - (int)(sy * k), hy);
+      } else {                                                   // new bottom half unfolding
+        float k = (p - 0.5f) * 2.0f;
+        int bot = hy + (int)((y + h - hy) * k);
+        d.setColor(card);
+        d.canvasFill(x + 1, hy, w - 2, bot - hy);
+        d.setColor(digit);
+        d.canvasTextRows(cx, st, font, 1, sy, fh, hy, hy + (int)((fh - sy) * k));
+      }
+    }
+    d.setColor(UIColor::window_bkg);                             // the split and hinge notches
+    d.canvasFill(x, hy, w, 2);
+    d.canvasFill(x, hy - 3, 1, 8);
+    d.canvasFill(x + w - 1, hy - 3, 1, 8);
+  }
+
+  // ---- nixie tubes ----  level: 0 = off, 1 = dim, 2 = lit
+  void drawTube(ST7789Display& d, int x, int y, int w, int h, char ch, int level, const uint8_t* font) {
+    d.setColor(NX_DEPTH1);
+    d.canvasRoundRect(x, y, w, h - 6, 6, true);
+    d.setColor(NX_DEPTH2);
+    d.canvasFillEllipse(x + 5, y + 10, x + w - 6, y + h - 18);
+    d.setColor(NX_GLASS);
+    d.canvasRoundRect(x, y, w, h - 6, 6, false);
+    // honeycomb mesh: brighter in the middle where the digit lights it
+    const float s = 6.0f, rh = s * 0.866f;
+    float ecx = x + w / 2.0f, ecy = y + 10 + (h - 28) / 2.0f, erx = (w - 11) / 2.0f, ery = (h - 28) / 2.0f;
+    int row = 0;
+    for (float yy = y + 3; yy < y + h - 9; yy += rh, row++) {
+      for (float xx = x + 3 - s * 3 + ((row & 1) ? s * 1.5f : 0); xx < x + w - 3; xx += s * 3) {
+        for (int k = 0; k < 6; k++) {
+          float a1 = k * 1.0472f, a2 = (k + 1) * 1.0472f;
+          float x1 = xx + s * 0.95f * cosf(a1), y1 = yy + s * 0.95f * sinf(a1);
+          float x2 = xx + s * 0.95f * cosf(a2), y2 = yy + s * 0.95f * sinf(a2);
+          for (int t = 0; t < 8; t++) {
+            int px = (int)lroundf(x1 + (x2 - x1) * t / 7.0f), py = (int)lroundf(y1 + (y2 - y1) * t / 7.0f);
+            if (px < x + 2 || px >= x + w - 2 || py < y + 3 || py >= y + h - 9) continue;
+            float ex = (px - ecx) / erx, ey = (py - ecy) / ery;
+            d.setColor((level > 0 && ex * ex + ey * ey <= 1.0f) ? NX_MESH_LIT : NX_MESH);
+            d.canvasFill(px, py, 1, 1);
+          }
+        }
+      }
+    }
+    int fh = pgm_read_byte(font + 1);
+    int ty = y + (h - 6 - fh) / 2, cx = x + w / 2;
+    d.setColor(NX_GHOST);                                         // the other cathodes, unlit
+    d.canvasGlyphFx(cx + 1, ty, ch == '8' ? "0" : "8", font, 1, 3, 2);
+    if (level > 0 && ch >= '0' && ch <= '9') {
+      char s2[2] = { ch, 0 };
+      if (level == 2) { d.setColor(NX_GLOW1); d.canvasGlyphFx(cx, ty, s2, font, 1, 1, 3); }
+      d.setColor(level == 2 ? NX_GLOW2 : NX_GLOW1); d.canvasGlyphFx(cx, ty, s2, font, 1, 1, 1);
+      d.setColor(level == 2 ? NX_STROKE : NX_GLOW2); d.canvasGlyphFx(cx, ty, s2, font, 1, 0, 0);
+      if (level == 2) { d.setColor(NX_CORE); d.canvasGlyphFx(cx, ty, s2, font, 1, 2, 2); }
+    }
+    d.setColor(NX_SOCKET);
+    d.canvasFill(x - 1, y + h - 6, w + 2, 6);
+    d.setColor(NX_GLASS);
+    d.canvasFill(x + 3, y + h - 1, w - 6, 1);
+  }
+  void drawNeonDot(ST7789Display& d, int cx, int cy) {
+    d.setColor(NX_GLOW1); d.canvasFillEllipse(cx - 4, cy - 4, cx + 4, cy + 4);
+    d.setColor(NX_GLOW2); d.canvasFillEllipse(cx - 2, cy - 2, cx + 2, cy + 2);
+    d.setColor(NX_CORE);  d.canvasFill(cx - 1, cy - 1, 3, 3);
+  }
+  // tube brightness during a switch-over: old fades out, new strikes with a flicker
+  int nixieLevel(int i, float p, bool old) {
+    static const uint8_t seq_new[] = { 0, 0, 0, 1, 2, 1, 2, 2 };
+    static const uint8_t seq_old[] = { 2, 1, 0, 0, 0, 0, 0, 0 };
+    int f = (int)(p * 8); if (f > 7) f = 7;
+    return old ? seq_old[f] : seq_new[f];
+  }
+
 public:
   ChargeClockScreen(UITask* task, mesh::RTCClock* rtc) : _task(task), _rtc(rtc) { }
 
@@ -1154,7 +1382,10 @@ public:
   int render(DisplayDriver& display) override {
     ST7789Display& d = (ST7789Display&) display;
     NodePrefs* prefs = _task->getPrefs();
-    bool tall = prefs->ui_charge_clock == 2;
+    uint8_t style = prefs->ui_charge_clock < CC_STYLE_COUNT ? prefs->ui_charge_clock : CC_WIDE;
+    bool tall = style == CC_TALL || style == CC_FLIP_TALL || style == CC_NIXIE_TALL;
+    bool flip = style == CC_FLIP || style == CC_FLIP_TALL;
+    bool nixie = style == CC_NIXIE || style == CC_NIXIE_TALL;
     d.canvasSetTall(tall);
     const int W = d.canvasWidth(), H = d.canvasHeight();
 
@@ -1163,90 +1394,160 @@ public:
     DateTime dt(valid ? toLocalTime(now, prefs) : 0);
     char hhmm[8] = "--:--", date[20] = "Waiting for time", line[48];
     const char* ampm = "";
+    char digits[5] = "----";
     if (valid) {
       static const char* days[] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
       static const char* months[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
       formatClock(dt, prefs->ui_clock24, hhmm, sizeof(hhmm), &ampm);
       snprintf(date, sizeof(date), "%s, %s %d", days[dt.dayOfTheWeek()], months[dt.month() - 1], dt.day());
+      int h = prefs->ui_clock24 ? dt.hour() : (dt.hour() % 12 == 0 ? 12 : dt.hour() % 12);
+      snprintf(digits, sizeof(digits), "%02d%02d", h, dt.minute());
+      if (!prefs->ui_clock24 && digits[0] == '0') digits[0] = ' ';   // 12-hour: blank leading card/tube
     }
+    // start a flip / tube animation when the digits change
+    if ((flip || nixie) && strcmp(digits, _shown) != 0) {
+      if (_have_shown && valid) {
+        memcpy(_from, _shown, 5);
+        _anim_start = millis();
+        _animating = true;
+      }
+      memcpy(_shown, digits, 5);
+      _have_shown = valid;
+    }
+    float p = 1.0f;
+    if (_animating) {
+      uint32_t dur = flip ? CC_FLIP_ANIM_MS : CC_NIXIE_ANIM_MS;
+      uint32_t el = millis() - _anim_start;
+      if (el >= dur) _animating = false; else p = (float)el / dur;
+    }
+
     int pct = battPercent();
     bool full = pct >= 95;
     int msgs = _task->getMsgCount();
     if (_task->unseenOnClock() > msgs) msgs = _task->unseenOnClock();
     int heard = _task->heardLastHour();
     const char* last = _task->lastHeardName();
+    char rssi[8];
+    snprintf(rssi, sizeof(rssi), " %d", _task->lastHeardRssi());
 
-    // status row: bolt + charge
-    d.setColor(UIColor::warning_txt);
-    d.canvasXbm(4, 3, full ? plug_icon : charging_icon, 8, 8, 2);
-    d.setColor(UIColor::primary_txt);
-    snprintf(line, sizeof(line), full ? "Full" : "%d%%", pct);
-    d.canvasText(24, 1, line, ArialMT_Plain_16);
-
-    if (!tall) {
-      if (msgs > 0) {
-        d.setColor(UIColor::warning_txt);
-        snprintf(line, sizeof(line), "%d new", msgs);
-        d.canvasText(W - 4, 1, line, ArialMT_Plain_16, 2);
+    if (nixie) {
+      d.setColor(NX_BG);
+      d.canvasFill(0, 0, W, H);
+      drawStatus(d, W, tall, pct, full, msgs, NX_AMBER, NX_AMBER, NX_DIM, NX_STROKE, NX_AMBER);
+      const uint8_t* font = tall ? NixieDigits_Small : NixieDigits;
+      int tw = tall ? 42 : 44, th = tall ? 70 : 86, g = tall ? 6 : 4;
+      int xs[4], ys[4];
+      if (!tall) {
+        int col = 16, x = (W - (4 * tw + 2 * g + col)) / 2, y = 21;
+        xs[0] = x; xs[1] = x + tw + g; xs[2] = x + 2 * tw + g + col; xs[3] = xs[2] + tw + g;
+        for (int i = 0; i < 4; i++) ys[i] = y;
+        drawNeonDot(d, x + 2 * tw + g + col / 2, y + 30);
+        drawNeonDot(d, x + 2 * tw + g + col / 2, y + 54);
+      } else {
+        int x = (W - (2 * tw + g)) / 2;
+        xs[0] = xs[2] = x; xs[1] = xs[3] = x + tw + g;
+        ys[0] = ys[1] = 26; ys[2] = ys[3] = 26 + th + 8;
       }
-      // big clock, with AM/PM to its right
-      int tw = d.canvasTextWidth(hhmm, ClockDigits_Large);
-      int aw = *ampm ? d.canvasTextWidth(ampm, ArialMT_Plain_16) + 4 : 0;
-      int x0 = (W - tw - aw) / 2;
-      d.setColor(UIColor::primary_txt);
-      d.canvasText(x0, 24, hhmm, ClockDigits_Large);
-      if (*ampm) {
-        d.setColor(UIColor::corp_blue);
-        d.canvasText(x0 + tw + 4, 24 + 44 - 18, ampm, ArialMT_Plain_16);
-      }
-      d.setColor(UIColor::secondary_txt);
-      d.canvasText(W / 2, 74, date, ArialMT_Plain_16, 1);
-      if (heard > 0) {
-        char pre[16], suf[8];
-        snprintf(pre, sizeof(pre), last[0] ? "Heard %d | " : "Heard %d", heard);
-        snprintf(suf, sizeof(suf), " %d", _task->lastHeardRssi());
-        fitName(d, line, sizeof(line), pre, last, last[0] ? suf : "", ArialMT_Plain_16, W - 8);
-        d.setColor(UIColor::corp_blue);
-        d.canvasText(W / 2, 98, line, ArialMT_Plain_16, 1);
-      }
-    } else {
-      // battery icon top right
-      d.setColor(UIColor::corp_blue);
-      d.canvasRect(W - 34, 4, 26, 13);
-      d.canvasFill(W - 8, 8, 3, 5);
-      d.canvasFill(W - 32, 6, (22 * pct) / 100, 9);
-      // clock stacked: time, AM/PM, date
-      d.setColor(UIColor::primary_txt);
-      d.canvasText(W / 2, 38, hhmm, ClockDigits_Small, 1);
-      if (*ampm) {
-        d.setColor(UIColor::corp_blue);
-        d.canvasText(W / 2, 78, ampm, ArialMT_Plain_16, 1);
-      }
-      d.setColor(UIColor::secondary_txt);
-      d.canvasText(W / 2, 104, date, ArialMT_Plain_16, 1);
-      d.canvasFill(20, 132, W - 40, 1);
-      if (msgs > 0) {
-        d.setColor(UIColor::warning_txt);
-        snprintf(line, sizeof(line), "%d new msg%s", msgs, msgs == 1 ? "" : "s");
-        d.canvasText(W / 2, 142, line, ArialMT_Plain_16, 1);
-      }
-      if (heard > 0) {
-        d.setColor(UIColor::corp_blue);
-        snprintf(line, sizeof(line), "Heard %d node%s", heard, heard == 1 ? "" : "s");
-        d.canvasText(W / 2, 172, line, ArialMT_Plain_16, 1);
-        if (last[0]) {
-          char suf[8];
-          snprintf(suf, sizeof(suf), " %d", _task->lastHeardRssi());
-          fitName(d, line, sizeof(line), "", last, suf, ArialMT_Plain_16, W - 6);
-          d.canvasText(W / 2, 192, line, ArialMT_Plain_16, 1);
+      for (int i = 0; i < 4; i++) {
+        bool changing = _animating && _from[i] != _shown[i];
+        char ch = valid ? _shown[i] : ' ';
+        if (!changing) {
+          drawTube(d, xs[i], ys[i], tw, th, ch, valid ? 2 : 0, font);
+        } else {
+          int lo = nixieLevel(i, p, true), ln = nixieLevel(i, p, false);
+          if (lo > 0) drawTube(d, xs[i], ys[i], tw, th, _from[i], lo, font);
+          else drawTube(d, xs[i], ys[i], tw, th, ch, ln, font);
         }
       }
+      d.setColor(NX_DIM);
+      if (!tall) {
+        snprintf(line, sizeof(line), *ampm ? "%s   %s" : "%s%s", ampm, valid ? date : "Waiting for time");
+        d.canvasText(W / 2, 110, line, ArialMT_Plain_16, 1);
+      } else {
+        if (*ampm) d.canvasText(W / 2, 26 + 2 * th + 14, ampm, ArialMT_Plain_16, 1);
+        d.canvasText(W / 2, 26 + 2 * th + 34, date, ArialMT_Plain_16, 1);
+      }
+      d.setColor(NX_GLOW2);
+      d.canvasFill(0, H - 3, (W * (full ? 100 : pct)) / 100, 3);
+    } else {
+      drawStatus(d, W, tall, pct, full, msgs, UIColor::warning_txt, UIColor::primary_txt,
+                 UIColor::secondary_txt, UIColor::warning_txt, UIColor::corp_blue);
+      if (flip) {
+        // cards: the header colour with the main text colour, or the pop-up colours on themes
+        // whose header matches the background
+        bool hdr = UIColor::title_bkg != UIColor::window_bkg;
+        ColorVal card = hdr ? UIColor::title_bkg : UIColor::popup_bkg;
+        ColorVal dig = hdr ? UIColor::primary_txt : UIColor::popup_txt;
+        const uint8_t* font = ClockDigits_Large;
+        if (!tall) {
+          int tw = 42, th = 62, g = 4, col = 12, x = (W - (4 * tw + 2 * g + col)) / 2, y = 24;
+          int xs[4] = { x, x + tw + g, x + 2 * tw + g + col, x + 3 * tw + 2 * g + col };
+          for (int i = 0; i < 4; i++)
+            drawCard(d, xs[i], y, tw, th, _animating ? _from[i] : _shown[i], valid ? _shown[i] : '-', p, font, card, dig);
+          d.setColor(dig == UIColor::popup_txt ? UIColor::primary_txt : dig);
+          int cx = x + 2 * tw + g + col / 2 - 2;
+          d.canvasFill(cx, y + 18, 4, 4);
+          d.canvasFill(cx, y + 40, 4, 4);
+          d.setColor(UIColor::secondary_txt);
+          snprintf(line, sizeof(line), *ampm ? "%s   %s" : "%s%s", ampm, date);
+          d.canvasText(W / 2, 92, line, ArialMT_Plain_16, 1);
+        } else {
+          int tw = 40, th = 56, g = 4, x = (W - (2 * tw + g)) / 2;
+          int xs[4] = { x, x + tw + g, x, x + tw + g }, ys[4] = { 28, 28, 28 + th + 6, 28 + th + 6 };
+          for (int i = 0; i < 4; i++)
+            drawCard(d, xs[i], ys[i], tw, th, _animating ? _from[i] : _shown[i], valid ? _shown[i] : '-', p, font, card, dig);
+          d.setColor(UIColor::corp_blue);
+          if (*ampm) d.canvasText(W / 2, 28 + 2 * th + 12, ampm, ArialMT_Plain_16, 1);
+          d.setColor(UIColor::secondary_txt);
+          d.canvasText(W / 2, 28 + 2 * th + 32, date, ArialMT_Plain_16, 1);
+        }
+      } else if (!tall) {
+        // big clock, with AM/PM to its right
+        int tw = d.canvasTextWidth(hhmm, ClockDigits_Large);
+        int aw = *ampm ? d.canvasTextWidth(ampm, ArialMT_Plain_16) + 4 : 0;
+        int x0 = (W - tw - aw) / 2;
+        d.setColor(UIColor::primary_txt);
+        d.canvasText(x0, 24, hhmm, ClockDigits_Large);
+        if (*ampm) {
+          d.setColor(UIColor::corp_blue);
+          d.canvasText(x0 + tw + 4, 24 + 44 - 18, ampm, ArialMT_Plain_16);
+        }
+        d.setColor(UIColor::secondary_txt);
+        d.canvasText(W / 2, 74, date, ArialMT_Plain_16, 1);
+      } else {
+        d.setColor(UIColor::primary_txt);
+        d.canvasText(W / 2, 38, hhmm, ClockDigits_Small, 1);
+        if (*ampm) {
+          d.setColor(UIColor::corp_blue);
+          d.canvasText(W / 2, 78, ampm, ArialMT_Plain_16, 1);
+        }
+        d.setColor(UIColor::secondary_txt);
+        d.canvasText(W / 2, 104, date, ArialMT_Plain_16, 1);
+      }
+      // nodes heard (not on the flip layouts, which use that space for the cards)
+      if (heard > 0 && !flip) {
+        char pre[20];
+        d.setColor(UIColor::corp_blue);
+        if (!tall) {
+          snprintf(pre, sizeof(pre), last[0] ? "Heard %d | " : "Heard %d", heard);
+          fitName(d, line, sizeof(line), pre, last, last[0] ? rssi : "", ArialMT_Plain_16, W - 8);
+          d.canvasText(W / 2, 98, line, ArialMT_Plain_16, 1);
+        } else {
+          d.canvasFill(20, 132, W - 40, 1);
+          snprintf(line, sizeof(line), "Heard %d node%s", heard, heard == 1 ? "" : "s");
+          d.canvasText(W / 2, 150, line, ArialMT_Plain_16, 1);
+          if (last[0]) {
+            fitName(d, line, sizeof(line), "", last, rssi, ArialMT_Plain_16, W - 6);
+            d.canvasText(W / 2, 170, line, ArialMT_Plain_16, 1);
+          }
+        }
+      }
+      d.setColor(UIColor::corp_blue);
+      d.canvasFill(0, H - 4, (W * (full ? 100 : pct)) / 100, 4);
     }
-    // charge bar along the bottom edge
-    d.setColor(UIColor::corp_blue);
-    d.canvasFill(0, H - 4, (W * (full ? 100 : pct)) / 100, 4);
     d.canvasSetTall(false);
 
+    if (_animating) return CC_ANIM_FRAME_MS;
     // redraw just after the next minute ticks over
     int secs = valid ? 60 - (int)(now % 60) : 30;
     return secs * 1000 + 200;
@@ -1309,6 +1610,10 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
   charge_clock = new ChargeClockScreen(this, &rtc_clock);
 #endif
   setCurrScreen(splash);
+#ifdef UI_CHARGE_CLOCK
+  _prev_screen = splash;
+  fadeInFromDark();
+#endif
 }
 
 void UITask::showAlert(const char* text, int duration_millis) {
@@ -1833,6 +2138,8 @@ void UITask::loop() {
     // only work out day/night when it matters (keeps battery use identical to stock)
     bool night = (powered || curr == charge_clock) && ((ChargeClockScreen*)charge_clock)->isNight();
     uint8_t level = 255;
+    if (_prev_screen == splash && curr != splash) fadeInFromDark();   // boot screen -> home
+    _prev_screen = curr;
     if (_fade_phase == 2 && curr != charge_clock) _fade_phase = 0;   // left the clock mid fade-in
     uint32_t ft = millis() - _fade_start;
     if (_fade_phase == 1) {
@@ -1883,6 +2190,10 @@ void UITask::loop() {
     } else if (_fade_phase == 3) {       // leaving the clock: quick fade up
       if (ft >= CC_FADE_UP_MS) _fade_phase = 0;
       else level = fadeLevel(_fade_from, 255, ft, CC_FADE_UP_MS);
+    }
+    if (curr == splash && _fade_phase == 0) {          // boot screen fades out at the end
+      long left = ((SplashScreen*)splash)->msLeft();
+      if (left < 350) level = fadeLevel(255, 0, (uint32_t)(350 - (left < 0 ? 0 : left)), 350);
     }
     if (_display->isOn()) tft->setBacklight(level);
 

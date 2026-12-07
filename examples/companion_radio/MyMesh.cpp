@@ -2277,7 +2277,7 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     // colour-theme fork settings: set/get ui.theme | clock24 | dst | charge_clock | flip | rpt_time
     struct { const char* name; uint8_t* val; uint8_t max; } ui_opts[] = {
       { "theme", &_prefs.ui_theme, 255 }, { "clock24", &_prefs.ui_clock24, 1 }, { "dst", &_prefs.ui_dst, 1 },
-      { "charge_clock", &_prefs.ui_charge_clock, 2 }, { "flip", &_prefs.ui_flip, 1 },
+      { "charge_clock", &_prefs.ui_charge_clock, 6 }, { "flip", &_prefs.ui_flip, 1 },
       { "rpt_time", &_prefs.ui_rpt_time, 1 }, { "led_breathe", &_prefs.ui_led_breathe, 1 },
     };
     for (auto& o : ui_opts) {

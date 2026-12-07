@@ -96,7 +96,7 @@ public:
   uint8_t ui_theme = 0;          // colour theme index
   uint8_t ui_clock24 = 0;        // 0 = 12-hour clock, 1 = 24-hour
   uint8_t ui_dst = 1;            // 1 = US daylight saving (only applied for North American offsets)
-  uint8_t ui_charge_clock = 1;   // charging clock: 0 = off, 1 = wide, 2 = tall
+  uint8_t ui_charge_clock = 1;   // charging clock: 0 off, 1 wide, 2 tall, 3 flip, 4 tall flip, 5 nixie, 6 tall nixie
   uint8_t ui_flip = 0;           // 1 = rotate screen 180 degrees
   uint8_t ui_rpt_time = 0;       // 1 = set the clock from repeaters (opt-in)
   uint8_t ui_led_breathe = 1;    // 1 = red LED breathes while on USB power

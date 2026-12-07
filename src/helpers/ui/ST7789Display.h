@@ -54,6 +54,11 @@ class ST7789Display : public DisplayDriver {
     else plot(cx, cy, idx);
   }
   void applyBacklight();
+  int  renderToTextBuf(const char* str, const uint8_t* font);   // returns width; glyph rows from 0
+  inline bool textBit(int tx, int ty) const {
+    if (tx < 0 || ty < 0 || tx >= COLOR_FB_W || ty >= COLOR_FB_H) return false;
+    return _textbuf[(ty >> 3) * COLOR_FB_W + tx] & (1 << (ty & 7));
+  }
 #endif
 public:
 #if defined(HELTEC_VISION_MASTER_T190)
@@ -99,5 +104,15 @@ public:
   int  canvasText(int x, int y, const char* str, const uint8_t* font, uint8_t align = 0);
   int  canvasTextWidth(const char* str, const uint8_t* font);
   void canvasXbm(int x, int y, const uint8_t* bits, int w, int h, int scale = 1);
+  // text drawn through a row mapping: glyph rows [src_y0, src_y1) are stretched or squashed
+  // onto canvas rows [dst_y0, dst_y1) (used for the flip-clock animation)
+  void canvasTextRows(int x, const char* str, const uint8_t* font, uint8_t align,
+                      int src_y0, int src_y1, int dst_y0, int dst_y1);
+  // glyph effects for glowing text: 0 = plain, 1 = grown by r px, 2 = shrunk by r px,
+  // 3 = outline (the glyph minus its r px shrink)
+  void canvasGlyphFx(int x, int y, const char* str, const uint8_t* font, uint8_t align, uint8_t fx, int r);
+  void canvasFillEllipse(int x0, int y0, int x1, int y1);
+  void canvasFillPolygon(const float* xs, const float* ys, int n);
+  void canvasRoundRect(int x, int y, int w, int h, int r, bool fill);
 #endif
 };

@@ -108,6 +108,7 @@ class UITask : public AbstractUITask {
                                   // 3 fading up to full, 4 fading out before screen off (battery)
   uint8_t _fade_from = 255;
   unsigned long _fade_start = 0;
+  UIScreen* _prev_screen = NULL;
   uint8_t _led_level = 0;
   bool onMessageWhileCharging();
   void fadeInFromDark();

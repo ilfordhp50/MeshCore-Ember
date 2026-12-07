@@ -1,6 +1,7 @@
 #ifdef ST7789
 
 #include "ST7789Display.h"
+#include <math.h>
 #if defined(ST7789_COLOR_FB) && defined(NRF52_PLATFORM)
   #include <HardwarePWM.h>
 #endif
@@ -318,15 +319,117 @@ int ST7789Display::canvasTextWidth(const char* str, const uint8_t* font) {
   return w;
 }
 
-int ST7789Display::canvasText(int x, int y, const char* str, const uint8_t* font, uint8_t align) {
-  // render into the (otherwise unused) 1-bit text buffer at row 0, then copy with rotation
+int ST7789Display::renderToTextBuf(const char* str, const uint8_t* font) {
   display.setFont(font);
   int w = display.getStringWidth(str);
-  int fh = pgm_read_byte(font + 1);
-  int x0 = (align == 1) ? x - w / 2 : (align == 2) ? x - w : x;
   memset(_textbuf, 0, sizeof(_textbuf));
   display.setColor(OLEDDISPLAY_COLOR::WHITE);
   display.drawString(0, 0, str);
+  display.setFont(_font ? _font : ArialMT_Plain_16);
+  return w;
+}
+
+void ST7789Display::canvasTextRows(int x, const char* str, const uint8_t* font, uint8_t align,
+                                   int src_y0, int src_y1, int dst_y0, int dst_y1) {
+  int w = renderToTextBuf(str, font);
+  int x0 = (align == 1) ? x - w / 2 : (align == 2) ? x - w : x;
+  int sh = src_y1 - src_y0, dh = dst_y1 - dst_y0;
+  if (sh <= 0 || dh <= 0) return;
+  for (int dy = dst_y0; dy < dst_y1; dy++) {
+    int ty = src_y0 + ((dy - dst_y0) * sh) / dh;   // nearest source row
+    for (int tx = 0; tx < w && tx < COLOR_FB_W; tx++) {
+      if (textBit(tx, ty)) {
+        int cx = x0 + tx;
+        if (cx >= 0 && dy >= 0 && cx < canvasWidth() && dy < canvasHeight()) canvasPlot(cx, dy, _cur);
+      }
+    }
+  }
+}
+
+void ST7789Display::canvasGlyphFx(int x, int y, const char* str, const uint8_t* font, uint8_t align, uint8_t fx, int r) {
+  int w = renderToTextBuf(str, font);
+  int fh = pgm_read_byte(font + 1);
+  int x0 = (align == 1) ? x - w / 2 : (align == 2) ? x - w : x;
+  int pad = (fx == 1) ? r : 0;
+  for (int ty = -pad; ty < fh + pad && ty < COLOR_FB_H; ty++) {
+    for (int tx = -pad; tx < w + pad && tx < COLOR_FB_W; tx++) {
+      bool on;
+      if (fx == 1) {            // grown: any set pixel within r (square)
+        on = false;
+        for (int dy = -r; dy <= r && !on; dy++)
+          for (int dx = -r; dx <= r && !on; dx++) on = textBit(tx + dx, ty + dy);
+      } else if (fx == 2 || fx == 3) {   // shrunk: every pixel within r set
+        bool all = textBit(tx, ty);
+        for (int dy = -r; dy <= r && all; dy++)
+          for (int dx = -r; dx <= r && all; dx++) all = textBit(tx + dx, ty + dy);
+        on = (fx == 2) ? all : (textBit(tx, ty) && !all);
+      } else {
+        on = textBit(tx, ty);
+      }
+      if (on) {
+        int cx = x0 + tx, cy = y + ty;
+        if (cx >= 0 && cy >= 0 && cx < canvasWidth() && cy < canvasHeight()) canvasPlot(cx, cy, _cur);
+      }
+    }
+  }
+}
+
+void ST7789Display::canvasFillEllipse(int x0, int y0, int x1, int y1) {
+  float cx = (x0 + x1) / 2.0f, cy = (y0 + y1) / 2.0f;
+  float rx = (x1 - x0) / 2.0f + 0.5f, ry = (y1 - y0) / 2.0f + 0.5f;
+  if (rx <= 0 || ry <= 0) return;
+  for (int y = y0; y <= y1; y++) {
+    float dy = (y - cy) / ry;
+    float t = 1.0f - dy * dy;
+    if (t < 0) continue;
+    float half = rx * sqrtf(t);
+    int xa = (int)ceilf(cx - half), xb = (int)floorf(cx + half);
+    canvasFill(xa, y, xb - xa + 1, 1);
+  }
+}
+
+void ST7789Display::canvasFillPolygon(const float* xs, const float* ys, int n) {
+  if (n < 3) return;
+  float ymin = ys[0], ymax = ys[0];
+  for (int i = 1; i < n; i++) { if (ys[i] < ymin) ymin = ys[i]; if (ys[i] > ymax) ymax = ys[i]; }
+  float xc[16];
+  for (int y = (int)ceilf(ymin); y <= (int)floorf(ymax); y++) {
+    float sy = y + 0.5f;
+    int k = 0;
+    for (int i = 0, j = n - 1; i < n && k < 16; j = i++) {
+      if ((ys[i] <= sy && ys[j] > sy) || (ys[j] <= sy && ys[i] > sy)) {
+        xc[k++] = xs[i] + (sy - ys[i]) * (xs[j] - xs[i]) / (ys[j] - ys[i]);
+      }
+    }
+    for (int a = 1; a < k; a++) { float v = xc[a]; int b = a - 1; while (b >= 0 && xc[b] > v) { xc[b+1] = xc[b]; b--; } xc[b+1] = v; }
+    for (int a = 0; a + 1 < k; a += 2) {
+      int xa = (int)ceilf(xc[a] - 0.5f), xb = (int)floorf(xc[a+1] - 0.5f);
+      if (xb >= xa) canvasFill(xa, y, xb - xa + 1, 1);
+    }
+  }
+}
+
+void ST7789Display::canvasRoundRect(int x, int y, int w, int h, int r, bool fill) {
+  if (r * 2 > w) r = w / 2;
+  if (r * 2 > h) r = h / 2;
+  for (int i = 0; i < h; i++) {
+    int inset = 0;
+    int d = (i < r) ? (r - i) : (i >= h - r) ? (i - (h - 1 - r)) : 0;   // distance into a corner band
+    if (d > 0) { float f = (float)d; inset = r - (int)sqrtf((float)(r * r) - (f - 0.5f) * (f - 0.5f)); if (inset < 0) inset = 0; }
+    if (fill || i == 0 || i == h - 1) {
+      canvasFill(x + inset, y + i, w - 2 * inset, 1);
+    } else {
+      canvasFill(x + inset, y + i, 1, 1);
+      canvasFill(x + w - 1 - inset, y + i, 1, 1);
+    }
+  }
+}
+
+int ST7789Display::canvasText(int x, int y, const char* str, const uint8_t* font, uint8_t align) {
+  // render into the (otherwise unused) 1-bit text buffer at row 0, then copy with rotation
+  int w = renderToTextBuf(str, font);
+  int fh = pgm_read_byte(font + 1);
+  int x0 = (align == 1) ? x - w / 2 : (align == 2) ? x - w : x;
   for (int ty = 0; ty < fh && ty < COLOR_FB_H; ty++) {
     const uint8_t* page = _textbuf + (ty >> 3) * COLOR_FB_W;
     uint8_t mask = 1 << (ty & 7);
