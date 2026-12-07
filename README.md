@@ -1,3 +1,62 @@
+## 🎨 H2T color themes fork
+
+This fork adds **full-color display themes** to the MeshCore **1.19.0 companion firmware** for the **Muzi H2T** (and the Heltec T114 it's built on). Stock MeshCore draws this screen in a single color. This build draws real colors and adds a **Theme** page to the on-device menu with 9 presets inspired by the ATS Mini radio:
+
+**Default · Bluesky · eInk · Pager · Orange · Night · Phosphor · Space · Magenta**
+
+<img src="docs/h2t/themes-preview.png" width="600" alt="Preview of the 9 themes on the H2T home screen and Theme page">
+
+Everything else is stock 1.19.0. It still works with the official MeshCore apps, and your contacts, channels and settings carry over.
+
+### Download
+
+Grab the files from the [latest release](../../releases/latest):
+
+| File | Use it for |
+| --- | --- |
+| `MeshCore-1.19-H2T-themes.zip` | Web flasher (Custom Firmware) or the nRF Device Firmware Update phone app |
+| `MeshCore-1.19-H2T-themes.uf2` | Drag-and-drop onto the device's USB drive |
+
+### Before you flash
+
+In the MeshCore app, use **Export Config** with everything checked and keep the file somewhere safe. The export includes your private key, so don't share it.
+
+### Flashing
+
+**Web flasher (easiest)**
+1. Plug the H2T into your computer and open [flasher.meshcore.io](https://flasher.meshcore.io) in Chrome or Edge.
+2. Click **Custom Firmware** and choose `MeshCore-1.19-H2T-themes.zip`.
+3. Pick the H2T's serial port when Chrome asks. Leave **Erase** off.
+4. Wait for it to finish. The H2T reboots by itself.
+
+If it fails with "Read timeout", put the H2T into update mode first (**Enter DFU** on the device, or double-tap reset), then click **Retry** and pick the port that just appeared.
+
+**Drag and drop (.uf2)**
+1. Plug in the H2T and use **Enter DFU** on the device, or double-tap the reset button.
+2. A USB drive appears (something like `HT-n5262`).
+3. Drag `MeshCore-1.19-H2T-themes.uf2` onto it. The drive disappears and the H2T reboots.
+
+### Changing themes
+
+1. **Short-press** the button to flip through the pages until you reach **Theme** (just before Hibernate).
+2. **Long-press** to switch to the next theme. The screen recolors right away.
+3. Your choice is saved and stays after a reboot.
+
+### Going back to stock
+
+Flash the official T114 companion firmware from [flasher.meshcore.io](https://flasher.meshcore.io) the same way. Nothing else to undo.
+
+### What changed (for developers)
+
+- `ST7789Display` gets an optional 4-bit indexed color framebuffer (`-D ST7789_COLOR_FB=1`). Text is still rendered by `OLEDDisplay`, then copied in the current color. Only changed rows are sent to the panel.
+- `companion-new/Themes.h` defines the 9 themes as values for the existing `UIColor` roles. `-D UI_THEMES=1` adds the Theme page.
+- The theme choice is saved in prefs as `theme`.
+- Enabled for `Heltec_t114_companion_radio_ble` and `_usb`. Other boards are unchanged.
+
+Build it yourself: `pio run -e Heltec_t114_companion_radio_ble`
+
+---
+
 ## About MeshCore
 
 MeshCore is a lightweight, portable C++ library that enables multi-hop packet routing for embedded projects using LoRa and other packet radios. It is designed for developers who want to create resilient, decentralized communication networks that work without the internet.
