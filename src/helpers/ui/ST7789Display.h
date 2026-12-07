@@ -15,6 +15,9 @@ class ST7789Display : public DisplayDriver {
   bool i2c_probe(TwoWire& wire, uint8_t addr);
 
 #ifdef ST7789_COLOR_FB
+  #if defined(HELTEC_VISION_MASTER_T190) || defined(THINKNODE_M9)
+    #error "ST7789_COLOR_FB currently supports the 240x135 panel (Heltec T114) only"
+  #endif
   // 4-bit indexed colour framebuffer. Text is still rasterised by OLEDDisplay
   // into its 1-bit buffer, then copied here in the current colour.
   #ifndef COLOR_FB_W

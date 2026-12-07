@@ -96,6 +96,9 @@ class UITask : public AbstractUITask {
   struct RepeaterClock { uint32_t key; int64_t base; };
   RepeaterClock _rpt_clock[6] = {};
   uint8_t _rpt_next = 0;
+  bool _rpt_synced = false;      // clock already set from repeaters this boot
+  bool _app_seen = false;        // phone app has connected this boot
+  unsigned long _prefs_save_at = 0;
   void trackHeard(const ContactInfo& contact);
 #endif
 
@@ -131,6 +134,8 @@ public:
   const char* lastHeardName() const { return _last_heard_name; }
   int  lastHeardRssi() const { return _last_heard_rssi; }
   NodePrefs* getPrefs() const { return _node_prefs; }
+  // settings pages batch their flash writes: save 4 s after the last change
+  void savePrefsSoon() { _prefs_save_at = millis() + 4000; if (_prefs_save_at == 0) _prefs_save_at = 1; }
 #endif
   void showAlert(const char* text, int duration_millis);
   int  getMsgCount() const { return _msgcount; }

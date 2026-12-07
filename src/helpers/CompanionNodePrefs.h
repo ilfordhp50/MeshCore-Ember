@@ -92,11 +92,14 @@ public:
   uint8_t ui_auto_off_keep_msgs = 1;
   uint8_t ui_max_partial = EINK_MAX_PARTIAL_REFRESH;
   uint8_t ui_nd_name = 1;
-  uint8_t ui_theme = 0;          // colour theme index (UI_THEMES builds)
+#if UI_THEMES
+  uint8_t ui_theme = 0;          // colour theme index
   uint8_t ui_clock24 = 0;        // 0 = 12-hour clock, 1 = 24-hour
-  uint8_t ui_dst = 1;            // 1 = apply US daylight saving rules to tz_offset
+  uint8_t ui_dst = 1;            // 1 = US daylight saving (only applied for North American offsets)
   uint8_t ui_charge_clock = 1;   // charging clock: 0 = off, 1 = wide, 2 = tall
   uint8_t ui_flip = 0;           // 1 = rotate screen 180 degrees
+  uint8_t ui_rpt_time = 0;       // 1 = set the clock from repeaters (opt-in)
+#endif
 #ifdef PIN_GPS_SWITCH
   uint8_t ui_gps_action = 1;
 #else
@@ -277,11 +280,14 @@ private:
   	def("off_blank", _parent->ui_auto_off_blank);
   	def("off_keep_msgs", _parent->ui_auto_off_keep_msgs);
     def("nd_name", _parent->ui_nd_name);
+#if UI_THEMES
     def("theme", _parent->ui_theme);
     def("clock24", _parent->ui_clock24);
     def("dst", _parent->ui_dst);
     def("charge_clock", _parent->ui_charge_clock);
     def("flip", _parent->ui_flip);
+    def("rpt_time", _parent->ui_rpt_time);
+#endif
     def("gps_act", _parent->ui_gps_action);
     }
   public:

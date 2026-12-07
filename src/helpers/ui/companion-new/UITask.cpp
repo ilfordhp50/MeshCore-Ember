@@ -8,6 +8,8 @@
   #ifdef ST7789_COLOR_FB
     #define UI_CHARGE_CLOCK 1
     #include "ClockFont.h"
+  #else
+    #error "UI_THEMES needs a colour display driver (ST7789_COLOR_FB)"
   #endif
 #endif
 
@@ -33,7 +35,9 @@ static bool isUSDaylightSaving(const DateTime& std_local) {
 }
 static uint32_t toLocalTime(uint32_t utc, const NodePrefs* prefs) {
   uint32_t local = (uint32_t)((int64_t)utc + (int64_t)(prefs->tz_offset * 3600.0f));
-  if (prefs->ui_dst && isUSDaylightSaving(DateTime(local))) local += 3600;
+  // US/Canada rules, so only for North American offsets (Newfoundland..Alaska; not Hawaii)
+  bool na_zone = prefs->tz_offset >= -9.0f && prefs->tz_offset <= -3.5f;
+  if (prefs->ui_dst && na_zone && isUSDaylightSaving(DateTime(local))) local += 3600;
   return local;
 }
 // time zones offered on the Time zone page, US zones first so they're a press or two away
@@ -60,6 +64,15 @@ static void formatTimeZone(float tz, char* out, size_t n) {
   int a = mins < 0 ? -mins : mins;
   if (a % 60) snprintf(out, n, "UTC%c%d:%02d", mins < 0 ? '-' : '+', a / 60, a % 60);
   else snprintf(out, n, mins == 0 ? "UTC" : "UTC%c%d", mins < 0 ? '-' : '+', a / 60);
+}
+
+// seconds since boot that keep counting past the 49-day millis() wrap
+static uint32_t uptimeSecs() {
+  static uint32_t last_ms = 0, wraps = 0;
+  uint32_t ms = millis();
+  if (ms < last_ms) wraps++;
+  last_ms = ms;
+  return (uint32_t)((((uint64_t)wraps << 32) | ms) / 1000);
 }
 
 // "7:25" / "19:25" (am_pm gets "AM"/"PM" or "" in 24-hour mode)
@@ -214,6 +227,7 @@ class HomeScreen : public UIScreen {
     THEME,
     CLOCK_FMT,
     TIME_ZONE,
+    RPT_TIME,
   #ifdef UI_CHARGE_CLOCK
     CHARGE_CLOCK,
     SCREEN_FLIP,
@@ -428,8 +442,14 @@ public:
     }
 #endif
     int y = 14;
-    int x = display.width() / 2 - 5 * (HomePage::Count-1);
-    for (uint8_t i = 0; i < HomePage::Count; i++, x += 10) {
+#if UI_THEMES
+    // more pages in this build: tighten the dot spacing so they all fit
+    int step = (HomePage::Count > 1 && 120 / (HomePage::Count - 1) < 10) ? 120 / (HomePage::Count - 1) : 10;
+#else
+    int step = 10;
+#endif
+    int x = display.width() / 2 - (step * (HomePage::Count-1)) / 2;
+    for (uint8_t i = 0; i < HomePage::Count; i++, x += step) {
       if (i == _page) {
         display.fillRect(x-1, y-1, 4, 4);
       } else {
@@ -802,6 +822,8 @@ public:
       char tz[24];
       formatTimeZone(_node_prefs->tz_offset, tz, sizeof(tz));
       renderSettingPage(display, "Time zone", tz);
+    } else if (_page == HomePage::RPT_TIME) {
+      renderSettingPage(display, "Time from repeaters", _node_prefs->ui_rpt_time ? "On" : "Off");
   #ifdef UI_CHARGE_CLOCK
     } else if (_page == HomePage::CHARGE_CLOCK) {
       static const char* cc_names[] = { "Off", "Wide", "Tall" };
@@ -899,7 +921,7 @@ public:
 #if UI_THEMES
     if (c == KEY_ENTER && _page == HomePage::THEME) {
       _node_prefs->ui_theme = applyUITheme((_node_prefs->ui_theme + 1) % UI_THEME_COUNT);
-      _task->getMesh()->savePrefs();
+      _task->savePrefsSoon();
       return true;
     }
     if (c == KEY_ENTER && _page == HomePage::CLOCK_FMT) {
@@ -907,24 +929,29 @@ public:
       int s = ((_node_prefs->ui_clock24 ? 2 : 0) + (_node_prefs->ui_dst ? 0 : 1) + 1) % 4;
       _node_prefs->ui_clock24 = s >= 2;
       _node_prefs->ui_dst = (s % 2) == 0;
-      _task->getMesh()->savePrefs();
+      _task->savePrefsSoon();
       return true;
     }
     if (c == KEY_ENTER && _page == HomePage::TIME_ZONE) {
       _node_prefs->tz_offset = nextTimeZone(_node_prefs->tz_offset);
-      _task->getMesh()->savePrefs();
+      _task->savePrefsSoon();
       return true;
     }
   #ifdef UI_CHARGE_CLOCK
     if (c == KEY_ENTER && _page == HomePage::CHARGE_CLOCK) {
       // cycle: Wide -> Tall -> Off
       _node_prefs->ui_charge_clock = (_node_prefs->ui_charge_clock + 1) % 3;
-      _task->getMesh()->savePrefs();
+      _task->savePrefsSoon();
       return true;
     }
     if (c == KEY_ENTER && _page == HomePage::SCREEN_FLIP) {
       _node_prefs->ui_flip = !_node_prefs->ui_flip;
-      _task->getMesh()->savePrefs();
+      _task->savePrefsSoon();
+      return true;
+    }
+    if (c == KEY_ENTER && _page == HomePage::RPT_TIME) {
+      _node_prefs->ui_rpt_time = !_node_prefs->ui_rpt_time;
+      _task->savePrefsSoon();
       return true;
     }
   #endif
@@ -1345,7 +1372,7 @@ void UITask::exitChargeClock() {
 }
 
 int UITask::heardLastHour() const {
-  uint32_t now = millis() / 1000;
+  uint32_t now = uptimeSecs();
   int n = 0;
   for (auto& h : _heard) if (h.key != 0 && now - h.at <= 3600) n++;
   return n;
@@ -1357,7 +1384,7 @@ void UITask::trackHeard(const ContactInfo& contact) {
   uint32_t key;
   memcpy(&key, contact.id.pub_key, 4);
   if (key == 0) key = 1;
-  uint32_t now_s = millis() / 1000;
+  uint32_t now_s = uptimeSecs();
 
   int slot = 0;
   for (int i = 0; i < (int)(sizeof(_heard) / sizeof(_heard[0])); i++) {
@@ -1369,10 +1396,16 @@ void UITask::trackHeard(const ContactInfo& contact) {
   StrHelper::strncpy(_last_heard_name, contact.name, sizeof(_last_heard_name));
   _last_heard_rssi = (int16_t) radio_driver.getLastRSSI();
 
-  // --- time from repeaters ---
+  // --- time from repeaters (opt-in) ---
+  // Safety rules: at most once per boot, never once the phone app has connected (it sets
+  // the time itself, and can't move the clock back if we got it wrong), only forward, two
+  // different repeaters must agree within 2 minutes, and nothing past 2035.
   static constexpr uint32_t MIN_VALID_EPOCH = 1735689600UL;   // 2025-01-01
-  if (contact.type != ADV_TYPE_REPEATER || hasConnection()) return;
-  if (contact.last_advert_timestamp < MIN_VALID_EPOCH) return;
+  static constexpr int64_t  MAX_SANE_EPOCH  = 2051222400LL;   // 2035-01-01
+  if (hasConnection()) _app_seen = true;
+  if (!_node_prefs->ui_rpt_time || _rpt_synced || _app_seen) return;
+  if (contact.type != ADV_TYPE_REPEATER) return;
+  if (contact.last_advert_timestamp < MIN_VALID_EPOCH || contact.last_advert_timestamp > MAX_SANE_EPOCH) return;
   int64_t base = (int64_t)contact.last_advert_timestamp - (int64_t)now_s;   // their clock, minus our uptime
 
   const int N = sizeof(_rpt_clock) / sizeof(_rpt_clock[0]);
@@ -1389,8 +1422,9 @@ void UITask::trackHeard(const ContactInfo& contact) {
     if (diff <= 120) {   // two different repeaters agree within 2 minutes
       int64_t agreed = (_rpt_clock[i].base < base ? _rpt_clock[i].base : base) + now_s;
       uint32_t ours = rtc_clock.getCurrentTime();
-      if (agreed > (int64_t)ours + 60) {   // only ever move the clock forward
+      if (agreed > (int64_t)ours + 60 && agreed <= MAX_SANE_EPOCH) {   // only ever forward
         rtc_clock.setCurrentTime((uint32_t)agreed);
+        _rpt_synced = true;
         MESH_DEBUG_PRINTLN("UITask: clock set from repeaters");
       }
       break;
@@ -1629,6 +1663,11 @@ void UITask::loop() {
   if (curr) curr->poll();
 
 #if UI_THEMES
+  if (_prefs_save_at && (int32_t)(millis() - _prefs_save_at) >= 0) {   // batched settings save
+    _prefs_save_at = 0;
+    the_mesh->savePrefs();
+  }
+  if (hasConnection()) _app_seen = true;
   if (_node_prefs->ui_theme != _applied_theme) {   // theme changed (page or CLI)
     _node_prefs->ui_theme = _applied_theme = applyUITheme(_node_prefs->ui_theme);
     _next_refresh = 0;

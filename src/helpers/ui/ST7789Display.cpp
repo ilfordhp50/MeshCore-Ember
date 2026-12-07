@@ -66,7 +66,7 @@ bool ST7789Display::begin() {
     digitalWrite(PIN_TFT_RST, HIGH);
 
   #ifdef ST7789_COLOR_FB
-    display.buffer = _textbuf;   // OLEDDisplay won't malloc its own (too short for 135 rows)
+    display.buffer = _textbuf;   // full-height text buffer; OLEDDisplay won't malloc its own
   #endif
     display.init();
     display.landscapeScreen();
@@ -87,6 +87,9 @@ bool ST7789Display::begin() {
 
 void ST7789Display::turnOn() {
   if (!_isOn) {
+  #ifdef ST7789_COLOR_FB
+    _backlight = 255;   // turnOn below always drives the backlight to full
+  #endif
     // Restore power to the display but keep backlight off
     digitalWrite(PIN_TFT_VDD_CTL, LOW);
     digitalWrite(PIN_TFT_RST, HIGH);
@@ -250,8 +253,8 @@ void ST7789Display::endFrame() {
   uint32_t pal_hash = 2166136261u;
   for (uint8_t i = 0; i < 16; i++) { pal_hash = (pal_hash ^ (i < _npal ? _pal[i] : 0)) * 16777619u; }
   if (_force_full || pal_hash != _last_pal_hash) {
-    // the panel's extra physical row (below the framebuffer) gets the background colour
-    display.pushSolidRow(COLOR_FB_H, _pal[0]);
+    // the panel's extra physical row (outside the framebuffer) gets the background colour
+    display.pushSolidRow(_flip ? 0 : COLOR_FB_H, _pal[0]);
     _last_pal_hash = pal_hash;
   }
   int run_start = -1;

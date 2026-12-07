@@ -292,7 +292,9 @@ class ST7789Spi : public OLEDDisplay {
         uint8_t b = row[x >> 1];
         line[flip ? (w - 1 - x) : x] = pal[(x & 1) ? (b & 0x0F) : (b >> 4)];
       }
-      setAddrWindow(0, flip ? (displayHeight - 1 - y) : y, w, 1);
+      // flipped: fb row y -> physical row displayHeight - y, so the image keeps the same
+      // visible window (rows 1..135; Y_OFFSET suggests physical row 0 is cut off)
+      setAddrWindow(0, flip ? (displayHeight - y) : y, w, 1);
 #ifdef ESP_PLATFORM
       _spi->transferBytes((uint8_t *)line, NULL, 2 * w);
 #else
