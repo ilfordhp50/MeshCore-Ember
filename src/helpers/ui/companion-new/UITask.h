@@ -99,6 +99,13 @@ class UITask : public AbstractUITask {
   bool _rpt_synced = false;      // clock already set from repeaters this boot
   bool _app_seen = false;        // phone app has connected this boot
   unsigned long _prefs_save_at = 0;
+  // new-message breathing on the charging clock, and the breathing LED
+  int  _clock_unseen = 0;         // messages that arrived while on the clock
+  bool _breathe_on = false;
+  unsigned long _breathe_until = 0; // 0 = until a button press
+  bool _led_pwm = false;
+  uint8_t _led_level = 0;
+  bool onMessageWhileCharging();
   void trackHeard(const ContactInfo& contact);
 #endif
 
@@ -134,6 +141,7 @@ public:
   const char* lastHeardName() const { return _last_heard_name; }
   int  lastHeardRssi() const { return _last_heard_rssi; }
   NodePrefs* getPrefs() const { return _node_prefs; }
+  int unseenOnClock() const { return _clock_unseen; }
   // settings pages batch their flash writes: save 4 s after the last change
   void savePrefsSoon() { _prefs_save_at = millis() + 4000; if (_prefs_save_at == 0) _prefs_save_at = 1; }
 #endif

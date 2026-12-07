@@ -13,6 +13,9 @@
   #endif
 #endif
 
+#if UI_THEMES && defined(NRF52_PLATFORM)
+  #include <HardwarePWM.h>
+#endif
 #if UI_THEMES
 // ---- local time helpers (time zone offset + optional US daylight saving) ----
 static uint8_t dayOfWeek(int y, int m, int d) {   // 0 = Sunday
@@ -64,6 +67,23 @@ static void formatTimeZone(float tz, char* out, size_t n) {
   int a = mins < 0 ? -mins : mins;
   if (a % 60) snprintf(out, n, "UTC%c%d:%02d", mins < 0 ? '-' : '+', a / 60, a % 60);
   else snprintf(out, n, mins == 0 ? "UTC" : "UTC%c%d", mins < 0 ? '-' : '+', a / 60);
+}
+
+// smooth 0..1..0 "breathing" curve between lo and hi, one cycle per period_ms
+static uint8_t breatheLevel(uint8_t lo, uint8_t hi, uint32_t period_ms) {
+  if (hi <= lo) return lo;
+  uint32_t ph = millis() % period_ms;
+  float t = (float)ph / (float)period_ms;           // 0..1
+  float tri = t < 0.5f ? t * 2.0f : (1.0f - t) * 2.0f;
+  float eased = tri * tri * (3.0f - 2.0f * tri);     // smoothstep
+  return (uint8_t)(lo + (hi - lo) * eased + 0.5f);
+}
+
+// detach a pin from the nRF52 PWM peripherals so digitalWrite controls it again
+static void releasePwmPin(uint8_t pin) {
+#ifdef NRF52_PLATFORM
+  for (int i = 0; i < HWPWM_MODULE_NUM; i++) HwPWMx[i]->removePin(pin);
+#endif
 }
 
 // seconds since boot that keep counting past the 49-day millis() wrap
@@ -228,6 +248,9 @@ class HomeScreen : public UIScreen {
     CLOCK_FMT,
     TIME_ZONE,
     RPT_TIME,
+  #if defined(UI_CHARGE_CLOCK) && defined(P_LORA_TX_LED)
+    LED_BREATHE,
+  #endif
   #ifdef UI_CHARGE_CLOCK
     CHARGE_CLOCK,
     SCREEN_FLIP,
@@ -824,6 +847,10 @@ public:
       renderSettingPage(display, "Time zone", tz);
     } else if (_page == HomePage::RPT_TIME) {
       renderSettingPage(display, "Time from repeaters", _node_prefs->ui_rpt_time ? "On" : "Off");
+  #if defined(UI_CHARGE_CLOCK) && defined(P_LORA_TX_LED)
+    } else if (_page == HomePage::LED_BREATHE) {
+      renderSettingPage(display, "LED on USB", _node_prefs->ui_led_breathe ? "Breathe" : "Normal");
+  #endif
   #ifdef UI_CHARGE_CLOCK
     } else if (_page == HomePage::CHARGE_CLOCK) {
       static const char* cc_names[] = { "Off", "Wide", "Tall" };
@@ -954,6 +981,13 @@ public:
       _task->savePrefsSoon();
       return true;
     }
+  #if defined(UI_CHARGE_CLOCK) && defined(P_LORA_TX_LED)
+    if (c == KEY_ENTER && _page == HomePage::LED_BREATHE) {
+      _node_prefs->ui_led_breathe = !_node_prefs->ui_led_breathe;
+      _task->savePrefsSoon();
+      return true;
+    }
+  #endif
   #endif
 #endif
 #ifndef UI_NO_HIBERNATE
@@ -1067,6 +1101,9 @@ public:
 #ifndef CHARGE_CLOCK_DIM_NIGHT
   #define CHARGE_CLOCK_DIM_NIGHT  14    // 10 PM - 7 AM
 #endif
+#ifndef CHARGE_CLOCK_PULSE_NIGHT
+  #define CHARGE_CLOCK_PULSE_NIGHT 60   // peak of the new-message breathing at night
+#endif
 static constexpr uint32_t CC_MIN_VALID_EPOCH = 1735689600UL;   // 2025-01-01
 
 class ChargeClockScreen : public UIScreen {
@@ -1124,6 +1161,7 @@ public:
     int pct = battPercent();
     bool full = pct >= 95;
     int msgs = _task->getMsgCount();
+    if (_task->unseenOnClock() > msgs) msgs = _task->unseenOnClock();
     int heard = _task->heardLastHour();
     const char* last = _task->lastHeardName();
 
@@ -1302,6 +1340,9 @@ void UITask::onMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint8_t t
 
   uint8_t path_count = pkt->isRouteFlood() ? pkt->getPathHashCount() : 0xFF;
   ((MsgPreviewScreen *) msg_preview)->addPreview(path_count, from.name, text);
+#ifdef UI_CHARGE_CLOCK
+  if (onMessageWhileCharging()) return;   // stayed on the charging clock (phone has it)
+#endif
   setCurrScreen(msg_preview);
 
   if (_display != NULL) {
@@ -1325,6 +1366,9 @@ void UITask::onMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint8_t t
 void UITask::onChannelMessageRecv(mesh::Packet *pkt, ChannelDetails& channel_details, const char* text) {
   uint8_t path_count = pkt->isRouteFlood() ? pkt->getPathHashCount() : 0xFF;
   ((MsgPreviewScreen *) msg_preview)->addPreview(path_count, channel_details.name, text);
+#ifdef UI_CHARGE_CLOCK
+  if (onMessageWhileCharging()) return;   // stayed on the charging clock (phone has it)
+#endif
   setCurrScreen(msg_preview);
 
   if (_display != NULL) {
@@ -1363,12 +1407,31 @@ void UITask::enterChargeClock() {
 }
 
 void UITask::exitChargeClock() {
+  _clock_unseen = 0;
+  _breathe_on = false;
   if (curr == charge_clock) gotoHomeScreen();
 #ifdef UI_CHARGE_CLOCK
   if (_display) ((ST7789Display*)_display)->setBacklight(255);
 #endif
   _auto_off = millis() + _node_prefs->ui_auto_off_delay * 1000;
   _next_refresh = 0;
+}
+
+// returns true if the message was handled by staying on the charging clock
+bool UITask::onMessageWhileCharging() {
+  if (curr == NULL || curr != charge_clock) return false;
+  _clock_unseen++;
+  _breathe_on = true;
+  if (hasConnection()) {
+    // the phone gets it: stay on the clock and breathe for a minute
+    _breathe_until = millis() + 60000;
+    if (_breathe_until == 0) _breathe_until = 1;
+    _next_refresh = 0;
+    return true;
+  }
+  // no phone: show the message as usual, keep breathing on the clock until a button press
+  _breathe_until = 0;
+  return false;
 }
 
 int UITask::heardLastHour() const {
@@ -1648,6 +1711,10 @@ void UITask::loop() {
 #endif
 
   if (c != 0 && curr) {
+#ifdef UI_CHARGE_CLOCK
+    _clock_unseen = 0;          // you've seen it: stop breathing
+    _breathe_on = false;
+#endif
     curr->handleInput(c);
     _auto_off = millis() + _node_prefs->ui_auto_off_delay * 1000;   // extend auto-off timer
     _next_refresh = 100;  // trigger refresh
@@ -1693,11 +1760,36 @@ void UITask::loop() {
       enterChargeClock();
     }
     _was_powered = powered;
+    bool night = ((ChargeClockScreen*)charge_clock)->isNight();
+    if (_breathe_on && _breathe_until && (int32_t)(millis() - _breathe_until) >= 0) _breathe_on = false;
     uint8_t level = 255;
     if (curr == charge_clock) {
-      level = ((ChargeClockScreen*)charge_clock)->isNight() ? CHARGE_CLOCK_DIM_NIGHT : CHARGE_CLOCK_DIM_DAY;
+      uint8_t lo = night ? CHARGE_CLOCK_DIM_NIGHT : CHARGE_CLOCK_DIM_DAY;
+      // new message: breathe between the dim level and a peak (gentler at night)
+      level = _breathe_on ? breatheLevel(lo, night ? CHARGE_CLOCK_PULSE_NIGHT : 255, 3000) : lo;
     }
     if (_display->isOn()) tft->setBacklight(level);
+
+    // red (transmit) LED: breathe while on USB, faster when there are unread messages.
+    // On battery it goes back to stock (flashes when transmitting).
+  #ifdef P_LORA_TX_LED
+    if (powered && _node_prefs->ui_led_breathe) {
+      bool unread = _msgcount > 0 || _clock_unseen > 0;
+      uint8_t led = 0;
+      if (unread) led = breatheLevel(0, night ? 40 : 255, 1500);
+      else if (!night) led = breatheLevel(0, 90, 4000);        // dark at night unless unread
+      if (!_led_pwm || led != _led_level) {
+        analogWrite(P_LORA_TX_LED, 255 - led);                // LED is active-low
+        _led_pwm = true;
+        _led_level = led;
+      }
+    } else if (_led_pwm) {
+      releasePwmPin(P_LORA_TX_LED);
+      pinMode(P_LORA_TX_LED, OUTPUT);
+      digitalWrite(P_LORA_TX_LED, HIGH);                      // off; TX code drives it again
+      _led_pwm = false;
+    }
+  #endif
   }
 #endif
 

@@ -99,6 +99,7 @@ public:
   uint8_t ui_charge_clock = 1;   // charging clock: 0 = off, 1 = wide, 2 = tall
   uint8_t ui_flip = 0;           // 1 = rotate screen 180 degrees
   uint8_t ui_rpt_time = 0;       // 1 = set the clock from repeaters (opt-in)
+  uint8_t ui_led_breathe = 1;    // 1 = red LED breathes while on USB power
 #endif
 #ifdef PIN_GPS_SWITCH
   uint8_t ui_gps_action = 1;
@@ -287,6 +288,7 @@ private:
     def("charge_clock", _parent->ui_charge_clock);
     def("flip", _parent->ui_flip);
     def("rpt_time", _parent->ui_rpt_time);
+    def("led_breathe", _parent->ui_led_breathe);
 #endif
     def("gps_act", _parent->ui_gps_action);
     }
