@@ -27,6 +27,18 @@
 #endif
 
 // Color scheme
+#ifdef ST7789_COLOR_FB
+// RGB565 defaults (plain white on black); companion UI themes overwrite these at runtime
+ColorVal UIColor::window_bkg = 0x0000;
+ColorVal UIColor::title_bkg = 0x0000;
+ColorVal UIColor::title_txt = 0xFFFF;
+ColorVal UIColor::primary_txt = 0xFFFF;
+ColorVal UIColor::secondary_txt = 0xFFFF;
+ColorVal UIColor::warning_txt = 0xFFFF;
+ColorVal UIColor::popup_bkg = 0x0000;
+ColorVal UIColor::popup_txt = 0xFFFF;
+ColorVal UIColor::corp_blue = 0xFFFF;
+#else
 ColorVal UIColor::window_bkg = OLEDDISPLAY_COLOR::BLACK;
 ColorVal UIColor::title_bkg = OLEDDISPLAY_COLOR::BLACK;
 ColorVal UIColor::title_txt = OLEDDISPLAY_COLOR::WHITE;
@@ -36,6 +48,7 @@ ColorVal UIColor::warning_txt = OLEDDISPLAY_COLOR::WHITE;
 ColorVal UIColor::popup_bkg = OLEDDISPLAY_COLOR::BLACK;
 ColorVal UIColor::popup_txt = OLEDDISPLAY_COLOR::WHITE;
 ColorVal UIColor::corp_blue = OLEDDISPLAY_COLOR::WHITE;
+#endif
 
 bool ST7789Display::begin() {
   if(!_isOn) {
@@ -49,6 +62,9 @@ bool ST7789Display::begin() {
   #endif
     digitalWrite(PIN_TFT_RST, HIGH);
 
+  #ifdef ST7789_COLOR_FB
+    display.buffer = _textbuf;   // OLEDDisplay won't malloc its own (too short for 135 rows)
+  #endif
     display.init();
     display.landscapeScreen();
     #ifdef DISPLAY_FLIP_VERTICALLY
@@ -56,6 +72,10 @@ bool ST7789Display::begin() {
     #endif
     display.displayOn();
     setCursor(0,0);
+  #ifdef ST7789_COLOR_FB
+    _force_full = true;
+    endFrame();   // paint the panel from our framebuffer
+  #endif
 
     _isOn = true;
   }
@@ -76,6 +96,10 @@ void ST7789Display::turnOn() {
     #endif
     delay(20);
 
+  #ifdef ST7789_COLOR_FB
+    _force_full = true;
+    endFrame();   // repaint last frame before the backlight comes on
+  #endif
     // Now turn on the backlight
   #ifdef PIN_TFT_LEDA_CTL_ACTIVE
     digitalWrite(PIN_TFT_LEDA_CTL, PIN_TFT_LEDA_CTL_ACTIVE);
@@ -96,6 +120,149 @@ void ST7789Display::turnOff() {
   digitalWrite(PIN_TFT_RST, LOW);
   _isOn = false;
 }
+
+#ifdef ST7789_COLOR_FB
+
+uint8_t ST7789Display::palIndex(ColorVal c) {
+  for (uint8_t i = 0; i < _npal; i++) {
+    if (_pal_raw[i] == c) return i;
+  }
+  if (_npal < 16) {
+    _pal_raw[_npal] = c;
+    _pal[_npal] = (uint16_t)((c >> 8) | (c << 8));
+    return _npal++;
+  }
+  return _npal - 1;   // palette full (shouldn't happen with themes), reuse last
+}
+
+void ST7789Display::fillPx(int x, int y, int w, int h, uint8_t idx) {
+  if (x < 0) { w += x; x = 0; }
+  if (y < 0) { h += y; y = 0; }
+  if (x + w > COLOR_FB_W) w = COLOR_FB_W - x;
+  if (y + h > COLOR_FB_H) h = COLOR_FB_H - y;
+  for (int yy = y; yy < y + h; yy++)
+    for (int xx = x; xx < x + w; xx++)
+      plot(xx, yy, idx);
+}
+
+// copy set pixels of OLEDDisplay's 1-bit page buffer (rows y0..y1) into the colour buffer
+void ST7789Display::copyTextBits(int y0, int y1) {
+  const uint8_t* buf = display.buffer;
+  if (y0 < 0) y0 = 0;
+  if (y1 > COLOR_FB_H) y1 = COLOR_FB_H;
+  for (int y = y0; y < y1; y++) {
+    const uint8_t* page = buf + (y >> 3) * COLOR_FB_W;
+    uint8_t mask = 1 << (y & 7);
+    for (int x = 0; x < COLOR_FB_W; x++) {
+      if (page[x] & mask) plot(x, y, _cur);
+    }
+  }
+}
+
+void ST7789Display::clear() {
+  _npal = 0;
+  uint8_t bg = palIndex(UIColor::window_bkg);
+  memset(_fb, (bg << 4) | bg, sizeof(_fb));
+  _force_full = true;
+}
+
+void ST7789Display::startFrame(ColorVal bkg) {
+  _npal = 0;
+  uint8_t bg = palIndex(bkg);
+  memset(_fb, (bg << 4) | bg, sizeof(_fb));
+  setColor(UIColor::primary_txt);
+  setTextSize(1);
+}
+
+void ST7789Display::setTextSize(int sz) {
+  _font = (sz == 2) ? ArialMT_Plain_24 : ArialMT_Plain_16;
+  display.setFont(_font);
+}
+
+void ST7789Display::setColor(ColorVal c) {
+  _color = c;
+  _cur = palIndex(c);
+}
+
+void ST7789Display::setCursor(int x, int y) {
+  _x = x*SCALE_X + X_OFFSET;
+  _y = y*SCALE_Y + Y_OFFSET;
+}
+
+void ST7789Display::print(const char* str) {
+  int fh = pgm_read_byte((_font ? _font : ArialMT_Plain_16) + 1);
+  memset(_textbuf, 0, sizeof(_textbuf));
+  display.setColor(OLEDDISPLAY_COLOR::WHITE);
+  display.drawString(_x, _y, str);
+  copyTextBits(_y, _y + fh + 2);
+}
+
+void ST7789Display::printWordWrap(const char* str, int max_width) {
+  memset(_textbuf, 0, sizeof(_textbuf));
+  display.setColor(OLEDDISPLAY_COLOR::WHITE);
+  display.drawStringMaxWidth(_x, _y, max_width*SCALE_X, str);
+  copyTextBits(_y, COLOR_FB_H);
+}
+
+void ST7789Display::fillRect(int x, int y, int w, int h) {
+  fillPx(x*SCALE_X + X_OFFSET, y*SCALE_Y + Y_OFFSET, w*SCALE_X, h*SCALE_Y, _cur);
+}
+
+void ST7789Display::drawRect(int x, int y, int w, int h) {
+  int px = x*SCALE_X + X_OFFSET, py = y*SCALE_Y + Y_OFFSET;
+  int pw = w*SCALE_X, ph = h*SCALE_Y;
+  fillPx(px, py, pw, 1, _cur);
+  fillPx(px, py + ph - 1, pw, 1, _cur);
+  fillPx(px, py, 1, ph, _cur);
+  fillPx(px + pw - 1, py, 1, ph, _cur);
+}
+
+void ST7789Display::drawXbm(int x, int y, const uint8_t* bits, int w, int h) {
+  uint16_t startX = x * SCALE_X + X_OFFSET;
+  uint16_t startY = y * SCALE_Y + Y_OFFSET;
+  uint16_t widthInBytes = (w + 7) / 8;
+  for (uint16_t by = 0; by < h; by++) {
+    int y1 = startY + (int)(by * SCALE_Y);
+    int y2 = startY + (int)((by + 1) * SCALE_Y);
+    for (uint16_t bx = 0; bx < w; bx++) {
+      int x1 = startX + (int)(bx * SCALE_X);
+      int x2 = startX + (int)((bx + 1) * SCALE_X);
+      uint8_t bitMask = 0x80 >> (bx & 7);
+      if (pgm_read_byte(bits + (by * widthInBytes) + (bx / 8)) & bitMask) {
+        fillPx(x1, y1, x2 - x1, y2 - y1, _cur);
+      }
+    }
+  }
+}
+
+uint16_t ST7789Display::getTextWidth(const char* str) {
+  return display.getStringWidth(str) / SCALE_X;
+}
+
+void ST7789Display::endFrame() {
+  // only push rows whose content (or palette) changed since the last frame
+  uint32_t pal_hash = 2166136261u;
+  for (uint8_t i = 0; i < 16; i++) { pal_hash = (pal_hash ^ (i < _npal ? _pal[i] : 0)) * 16777619u; }
+  int run_start = -1;
+  for (int y = 0; y <= COLOR_FB_H; y++) {
+    bool dirty = false;
+    if (y < COLOR_FB_H) {
+      uint32_t h = pal_hash;
+      const uint8_t* row = &_fb[y * FB_BPR];
+      for (int i = 0; i < FB_BPR; i++) h = (h ^ row[i]) * 16777619u;
+      dirty = _force_full || h != _row_hash[y];
+      _row_hash[y] = h;
+    }
+    if (dirty && run_start < 0) run_start = y;
+    if (!dirty && run_start >= 0) {
+      display.pushIndexedRows(_fb, _pal, run_start, y);
+      run_start = -1;
+    }
+  }
+  _force_full = false;
+}
+
+#else  // mono path (original)
 
 void ST7789Display::clear() {
   display.clear();
@@ -191,4 +358,5 @@ void ST7789Display::endFrame() {
   display.display();
 }
 
-#endif
+#endif  // ST7789_COLOR_FB
+#endif  // ST7789

@@ -151,6 +151,9 @@ class ST7789Spi : public OLEDDisplay {
     }
 
     void display(void) {
+    #ifdef ST7789_COLOR_FB
+       return;   // colour builds push their own framebuffer via pushIndexedRows()
+    #endif
     #ifdef OLEDDISPLAY_DOUBLE_BUFFER
 
        uint16_t minBoundY = UINT16_MAX;
@@ -272,6 +275,33 @@ class ST7789Spi : public OLEDDisplay {
     delay(10);
     }
   
+
+#ifdef ST7789_COLOR_FB
+  // Push rows [y0, y1) of a 4-bit indexed framebuffer (2 pixels per byte, high nibble first).
+  // 'pal' holds 16 RGB565 colours, already byte-swapped for SPI.
+  void pushIndexedRows(const uint8_t* fb, const uint16_t* pal, uint16_t y0, uint16_t y1) {
+    static uint16_t line[320];
+    uint16_t w = displayWidth > 320 ? 320 : displayWidth;
+    uint16_t bpr = (displayWidth + 1) / 2;
+    set_CS(LOW);
+    _spi->beginTransaction(_spiSettings);
+    for (uint16_t y = y0; y < y1 && y < displayHeight; y++) {
+      const uint8_t* row = fb + y * bpr;
+      for (uint16_t x = 0; x < w; x++) {
+        uint8_t b = row[x >> 1];
+        line[x] = pal[(x & 1) ? (b & 0x0F) : (b >> 4)];
+      }
+      setAddrWindow(0, y, w, 1);
+#ifdef ESP_PLATFORM
+      _spi->transferBytes((uint8_t *)line, NULL, 2 * w);
+#else
+      _spi->transfer(line, NULL, 2 * w);
+#endif
+    }
+    _spi->endTransaction();
+    set_CS(HIGH);
+  }
+#endif
 
   void setRGB(uint16_t c)
   {

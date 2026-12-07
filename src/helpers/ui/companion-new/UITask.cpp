@@ -3,6 +3,9 @@
 #include "target.h"
 #include <time.h>
 #include <RTClib.h>
+#if UI_THEMES
+  #include "Themes.h"
+#endif
 #ifdef ENABLE_WIFI_INTERFACE
   #include <WiFi.h>
 #endif
@@ -138,6 +141,9 @@ class HomeScreen : public UIScreen {
 #endif
 #if UI_DISCOVER_SCREEN
     DISCOVERY,
+#endif
+#if UI_THEMES
+    THEME,
 #endif
 #ifndef UI_NO_HIBERNATE
     SHUTDOWN,
@@ -324,11 +330,15 @@ public:
     renderBatteryIndicator(display, _task->getBattMilliVolts());
 
     // curr page indicator
+#if UI_THEMES
+    display.setColor(UIColor::corp_blue);   // accent colour so dots stay visible on every theme
+#else
     if (UIColor::title_bkg == UIColor::window_bkg) {
       display.setColor(UIColor::title_txt);
     } else {
       display.setColor(UIColor::title_bkg);
     }
+#endif
     int y = 14;
     int x = display.width() / 2 - 5 * (HomePage::Count-1);
     for (uint8_t i = 0; i < HomePage::Count; i++, x += 10) {
@@ -673,6 +683,19 @@ public:
         display.drawTextCentered(display.width() / 2, y, "discover: " PRESS_LABEL);
       }
 #endif
+#if UI_THEMES
+    } else if (_page == HomePage::THEME) {
+      uint8_t t = _node_prefs->ui_theme < UI_THEME_COUNT ? _node_prefs->ui_theme : 0;
+      display.setColor(UIColor::corp_blue);
+      display.setTextSize(1);
+      display.drawTextCentered(display.width() / 2, 18, "Theme");
+      display.setColor(UIColor::primary_txt);
+      display.setTextSize(2);
+      display.drawTextCentered(display.width() / 2, 29, UI_THEMES_LIST[t].name);
+      display.setTextSize(1);
+      display.setColor(UIColor::secondary_txt);
+      display.drawTextCentered(display.width() / 2, 64 - 11, "next: " PRESS_LABEL);
+#endif
 #ifndef UI_NO_HIBERNATE
     } else if (_page == HomePage::SHUTDOWN) {
       display.setColor(UIColor::corp_blue);
@@ -756,6 +779,13 @@ public:
     }
     if (c == KEY_SELECT && _page == HomePage::DISCOVERY) {
       _node_prefs->ui_nd_name = !_node_prefs->ui_nd_name;
+      return true;
+    }
+#endif
+#if UI_THEMES
+    if (c == KEY_ENTER && _page == HomePage::THEME) {
+      _node_prefs->ui_theme = applyUITheme((_node_prefs->ui_theme + 1) % UI_THEME_COUNT);
+      _task->getMesh()->savePrefs();
       return true;
     }
 #endif
@@ -880,6 +910,9 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
 #endif
 
   _node_prefs = node_prefs;
+#if UI_THEMES
+  _node_prefs->ui_theme = applyUITheme(_node_prefs->ui_theme);
+#endif
   _auto_off = millis() + _node_prefs->ui_auto_off_delay * 1000;
   _backlight_off = millis() + _node_prefs->ui_backlight_delay * 1000;
 
