@@ -104,8 +104,14 @@ class UITask : public AbstractUITask {
   bool _breathe_on = false;
   unsigned long _breathe_until = 0; // 0 = until a button press
   bool _led_pwm = false;
+  uint8_t _fade_phase = 0;        // 0 none, 1 fading out to the clock, 2 clock fading in,
+                                  // 3 fading up to full, 4 fading out before screen off (battery)
+  uint8_t _fade_from = 255;
+  unsigned long _fade_start = 0;
   uint8_t _led_level = 0;
   bool onMessageWhileCharging();
+  void fadeInFromDark();
+  void cancelFadeOut();
   void trackHeard(const ContactInfo& contact);
 #endif
 

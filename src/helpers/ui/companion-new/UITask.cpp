@@ -79,6 +79,14 @@ static uint8_t breatheLevel(uint8_t lo, uint8_t hi, uint32_t period_ms) {
   return (uint8_t)(lo + (hi - lo) * eased + 0.5f);
 }
 
+// eased step from 'from' to 'to' over 'dur' ms, t ms in
+static uint8_t fadeLevel(uint8_t from, uint8_t to, uint32_t t, uint32_t dur) {
+  if (t >= dur) return to;
+  float x = (float)t / (float)dur;
+  x = x * x * (3.0f - 2.0f * x);                     // smoothstep
+  return (uint8_t)(from + ((int)to - (int)from) * x + 0.5f);
+}
+
 // detach a pin from the nRF52 PWM peripherals so digitalWrite controls it again
 static void releasePwmPin(uint8_t pin) {
 #ifdef NRF52_PLATFORM
@@ -1101,6 +1109,9 @@ public:
 #ifndef CHARGE_CLOCK_DIM_NIGHT
   #define CHARGE_CLOCK_DIM_NIGHT  14    // 10 PM - 7 AM
 #endif
+#define CC_FADE_OUT_MS  700     // current screen dims to dark
+#define CC_FADE_IN_MS   1200    // clock fades up to its dim level
+#define CC_FADE_UP_MS   250     // button press: back up to full brightness
 #ifndef CHARGE_CLOCK_PULSE_NIGHT
   #define CHARGE_CLOCK_PULSE_NIGHT 60   // peak of the new-message breathing at night
 #endif
@@ -1348,7 +1359,13 @@ void UITask::onMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint8_t t
   if (_display != NULL) {
     if (!_display->isOn() && !hasConnection()) {
       _display->turnOn(_node_prefs->ui_max_partial);
+#ifdef UI_CHARGE_CLOCK
+      fadeInFromDark();
+#endif
     }
+#ifdef UI_CHARGE_CLOCK
+    if (_display->isOn()) cancelFadeOut();   // a message mid fade-out: bring it back up
+#endif
     if (_display->isOn()) {
       _auto_off = millis() + _node_prefs->ui_auto_off_delay * 1000;  // extend the auto-off timer
       _next_refresh = 100;  // trigger refresh
@@ -1374,7 +1391,13 @@ void UITask::onChannelMessageRecv(mesh::Packet *pkt, ChannelDetails& channel_det
   if (_display != NULL) {
     if (!_display->isOn() && !hasConnection()) {
       _display->turnOn(_node_prefs->ui_max_partial);
+#ifdef UI_CHARGE_CLOCK
+      fadeInFromDark();
+#endif
     }
+#ifdef UI_CHARGE_CLOCK
+    if (_display->isOn()) cancelFadeOut();   // a message mid fade-out: bring it back up
+#endif
     if (_display->isOn()) {
     _auto_off = millis() + _node_prefs->ui_auto_off_delay * 1000;  // extend the auto-off timer
     _next_refresh = 100;  // trigger refresh
@@ -1400,6 +1423,22 @@ void UITask::onQueueSizeChanged(int msgcount) {
 }
 
 #if UI_THEMES
+// a fade toward the clock or toward off is interrupted: ease back up from where it is
+void UITask::cancelFadeOut() {
+  if (_display == NULL || (_fade_phase != 1 && _fade_phase != 4)) return;
+  _fade_phase = 3;
+  _fade_from = ((ST7789Display*)_display)->getBacklight();
+  _fade_start = millis();
+}
+
+void UITask::fadeInFromDark() {
+  if (_display == NULL) return;
+  ((ST7789Display*)_display)->setBacklight(0);
+  _fade_phase = 3;
+  _fade_from = 0;
+  _fade_start = millis();
+}
+
 void UITask::enterChargeClock() {
   if (charge_clock == NULL) return;
   setCurrScreen(charge_clock);
@@ -1411,7 +1450,11 @@ void UITask::exitChargeClock() {
   _breathe_on = false;
   if (curr == charge_clock) gotoHomeScreen();
 #ifdef UI_CHARGE_CLOCK
-  if (_display) ((ST7789Display*)_display)->setBacklight(255);
+  if (_display) {
+    _fade_phase = 3;                     // quick fade back up to full brightness
+    _fade_from = ((ST7789Display*)_display)->getBacklight();
+    _fade_start = millis();
+  }
 #endif
   _auto_off = millis() + _node_prefs->ui_auto_off_delay * 1000;
   _next_refresh = 0;
@@ -1419,6 +1462,7 @@ void UITask::exitChargeClock() {
 
 // returns true if the message was handled by staying on the charging clock
 bool UITask::onMessageWhileCharging() {
+  if (_fade_phase == 1) _fade_phase = 0;   // was fading to the clock: stop, show the message
   if (curr == NULL || curr != charge_clock) return false;
   bool waiting_indefinitely = _breathe_on && _breathe_until == 0;
   _clock_unseen++;
@@ -1720,8 +1764,16 @@ void UITask::loop() {
 #ifdef UI_CHARGE_CLOCK
     _clock_unseen = 0;          // you've seen it: stop breathing
     _breathe_on = false;
+    cancelFadeOut();                         // stop fading to the clock / to off
 #endif
     curr->handleInput(c);
+#ifdef UI_CHARGE_CLOCK
+    if (_fade_phase == 0 && curr != charge_clock && _display != NULL && _display->isOn()) {
+      _fade_phase = 3;                         // new page appears, then eases up to full
+      _fade_from = 140;
+      _fade_start = millis();
+    }
+#endif
     _auto_off = millis() + _node_prefs->ui_auto_off_delay * 1000;   // extend auto-off timer
     _next_refresh = 100;  // trigger refresh
   }
@@ -1763,7 +1815,10 @@ void UITask::loop() {
     } else if (powered && !_was_powered && _node_prefs->ui_charge_clock && !_display->isOn()
                && millis() - ui_started_at > BOOT_SCREEN_MILLIS) {
       _display->turnOn();      // plugged in while the screen was off
+      tft->setBacklight(0);    // start dark, then fade the clock in
       enterChargeClock();
+      _fade_phase = 2;
+      _fade_start = millis();
     }
     if (!powered && _was_powered) {      // unplugged: drop any "new message" glow state
       _clock_unseen = 0;
@@ -1778,11 +1833,56 @@ void UITask::loop() {
     // only work out day/night when it matters (keeps battery use identical to stock)
     bool night = (powered || curr == charge_clock) && ((ChargeClockScreen*)charge_clock)->isNight();
     uint8_t level = 255;
-    if (curr == charge_clock) {
+    if (_fade_phase == 2 && curr != charge_clock) _fade_phase = 0;   // left the clock mid fade-in
+    uint32_t ft = millis() - _fade_start;
+    if (_fade_phase == 1) {
+      // fading the current screen out before switching to the clock
+      if (!powered) {
+        if (millis() > _auto_off) {      // came from a battery fade-out: keep going to off
+          _fade_phase = 4;
+          level = fadeLevel(_fade_from, 0, ft, CC_FADE_OUT_MS);
+        } else {
+          _fade_phase = 0;               // unplugged mid-fade: back to normal
+        }
+      } else if (ft >= CC_FADE_OUT_MS) {
+        enterChargeClock();
+        _fade_phase = 2;
+        _fade_start = millis();
+        level = 0;
+      } else {
+        level = fadeLevel(_fade_from, 0, ft, CC_FADE_OUT_MS);
+      }
+    }
+    if (_fade_phase == 4) {
+      // fading out before the screen switches off (battery)
+      if (powered && _node_prefs->ui_charge_clock) {
+        _fade_phase = 1;                 // plugged in meanwhile: fade to the clock instead
+        level = fadeLevel(_fade_from, 0, ft, CC_FADE_OUT_MS);
+      } else if (ft >= CC_FADE_OUT_MS) {
+        _fade_phase = 0;
+        if (_node_prefs->ui_auto_off_blank && !(_node_prefs->ui_auto_off_keep_msgs && curr == msg_preview)) {
+          _display->turnOff(true);
+        } else {
+          _display->turnOff();
+        }
+        level = 255;
+      } else {
+        level = fadeLevel(_fade_from, 0, ft, CC_FADE_OUT_MS);
+      }
+    }
+    if (_fade_phase != 1 && _fade_phase != 4 && curr == charge_clock) {
       uint8_t lo = night ? CHARGE_CLOCK_DIM_NIGHT : CHARGE_CLOCK_DIM_DAY;
       // new message: breathe between the dim level and a peak (gentler at night; 254 keeps
       // the backlight on PWM instead of detaching at the top of every breath)
       level = _breathe_on ? breatheLevel(lo, night ? CHARGE_CLOCK_PULSE_NIGHT : 254, 3000) : lo;
+      if (_fade_phase == 2) {            // clock fading in from dark
+        ft = millis() - _fade_start;
+        if (ft >= CC_FADE_IN_MS) _fade_phase = 0;
+        else level = fadeLevel(0, level, ft, CC_FADE_IN_MS);
+      }
+    } else if (_fade_phase == 3) {       // leaving the clock: quick fade up
+      if (ft >= CC_FADE_UP_MS) _fade_phase = 0;
+      else level = fadeLevel(_fade_from, 255, ft, CC_FADE_UP_MS);
     }
     if (_display->isOn()) tft->setBacklight(level);
 
@@ -1842,10 +1942,18 @@ void UITask::loop() {
       if (millis() > _auto_off) {
 #ifdef UI_CHARGE_CLOCK
         if (_node_prefs->ui_charge_clock && board.isExternalPowered()) {
-          if (curr != charge_clock) enterChargeClock();   // dim clock instead of screen off
+          if (curr != charge_clock && _fade_phase != 1) {   // fade to the dim clock
+            _fade_phase = 1;
+            _fade_from = ((ST7789Display*)_display)->getBacklight();
+            _fade_start = millis();
+          }
           _auto_off = millis() + _node_prefs->ui_auto_off_delay * 1000;
-        } else
-#endif
+        } else if (_fade_phase != 4) {        // on battery: fade out, then switch off
+          _fade_phase = 4;
+          _fade_from = ((ST7789Display*)_display)->getBacklight();
+          _fade_start = millis();
+        }
+#else
         if (_node_prefs->ui_auto_off_blank &&
               !(_node_prefs->ui_auto_off_keep_msgs 
                           && curr == msg_preview)) { 
@@ -1854,6 +1962,7 @@ void UITask::loop() {
         } else {
           _display->turnOff();
         }
+#endif
       }
     }
   }
@@ -1888,8 +1997,14 @@ char UITask::checkDisplayOn(char c) {
   if (_display != NULL) {
     if (!_display->isOn()) {
       _display->turnOn(_node_prefs->ui_max_partial);   // turn display on and consume event
+#ifdef UI_CHARGE_CLOCK
+      fadeInFromDark();
+#endif
       c = 0;
     }
+#ifdef UI_CHARGE_CLOCK
+    else cancelFadeOut();   // any button activity (even a triple-click) stops a fade-out
+#endif
     _auto_off = millis() + _node_prefs->ui_auto_off_delay * 1000;   // extend auto-off timer
     if (_node_prefs->ui_backlight_on_keys) {
       _backlight_off = millis() + _node_prefs->ui_backlight_delay * 1000;
