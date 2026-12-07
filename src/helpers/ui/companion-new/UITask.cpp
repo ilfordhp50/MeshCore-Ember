@@ -1420,15 +1420,21 @@ void UITask::exitChargeClock() {
 // returns true if the message was handled by staying on the charging clock
 bool UITask::onMessageWhileCharging() {
   if (curr == NULL || curr != charge_clock) return false;
+  bool waiting_indefinitely = _breathe_on && _breathe_until == 0;
   _clock_unseen++;
   _breathe_on = true;
+#ifndef ENABLE_USB_INTERFACE   // over USB serial we can't tell whether an app is really there
   if (hasConnection()) {
-    // the phone gets it: stay on the clock and breathe for a minute
-    _breathe_until = millis() + 60000;
-    if (_breathe_until == 0) _breathe_until = 1;
+    // the phone gets it: stay on the clock and breathe for a minute (unless an earlier
+    // message the phone didn't get is still waiting, which keeps breathing until a press)
+    if (!waiting_indefinitely) {
+      _breathe_until = millis() + 60000;
+      if (_breathe_until == 0) _breathe_until = 1;
+    }
     _next_refresh = 0;
     return true;
   }
+#endif
   // no phone: show the message as usual, keep breathing on the clock until a button press
   _breathe_until = 0;
   return false;
@@ -1759,14 +1765,24 @@ void UITask::loop() {
       _display->turnOn();      // plugged in while the screen was off
       enterChargeClock();
     }
+    if (!powered && _was_powered) {      // unplugged: drop any "new message" glow state
+      _clock_unseen = 0;
+      _breathe_on = false;
+    }
     _was_powered = powered;
-    bool night = ((ChargeClockScreen*)charge_clock)->isNight();
-    if (_breathe_on && _breathe_until && (int32_t)(millis() - _breathe_until) >= 0) _breathe_on = false;
+    if (_breathe_on && _breathe_until && (int32_t)(millis() - _breathe_until) >= 0) {
+      _breathe_on = false;               // the phone has these; stop showing them as new
+      _clock_unseen = 0;
+      _next_refresh = 0;
+    }
+    // only work out day/night when it matters (keeps battery use identical to stock)
+    bool night = (powered || curr == charge_clock) && ((ChargeClockScreen*)charge_clock)->isNight();
     uint8_t level = 255;
     if (curr == charge_clock) {
       uint8_t lo = night ? CHARGE_CLOCK_DIM_NIGHT : CHARGE_CLOCK_DIM_DAY;
-      // new message: breathe between the dim level and a peak (gentler at night)
-      level = _breathe_on ? breatheLevel(lo, night ? CHARGE_CLOCK_PULSE_NIGHT : 255, 3000) : lo;
+      // new message: breathe between the dim level and a peak (gentler at night; 254 keeps
+      // the backlight on PWM instead of detaching at the top of every breath)
+      level = _breathe_on ? breatheLevel(lo, night ? CHARGE_CLOCK_PULSE_NIGHT : 254, 3000) : lo;
     }
     if (_display->isOn()) tft->setBacklight(level);
 
@@ -1784,6 +1800,7 @@ void UITask::loop() {
         _led_level = led;
       }
     } else if (_led_pwm) {
+      digitalWrite(P_LORA_TX_LED, HIGH);                      // latch "off" before handing back
       releasePwmPin(P_LORA_TX_LED);
       pinMode(P_LORA_TX_LED, OUTPUT);
       digitalWrite(P_LORA_TX_LED, HIGH);                      // off; TX code drives it again
