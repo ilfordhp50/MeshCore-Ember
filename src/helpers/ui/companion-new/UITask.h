@@ -84,6 +84,20 @@ class UITask : public AbstractUITask {
   UIScreen* home;
   UIScreen* msg_preview;
   UIScreen* curr;
+#if UI_THEMES
+  UIScreen* charge_clock = NULL;
+  uint8_t _applied_theme = 255;
+  bool _was_powered = false;
+  // nodes heard recently (for the charging clock), and repeater clocks (for time sync)
+  struct HeardNode { uint32_t key; uint32_t at; };
+  HeardNode _heard[24] = {};
+  char _last_heard_name[32] = "";
+  int16_t _last_heard_rssi = 0;
+  struct RepeaterClock { uint32_t key; int64_t base; };
+  RepeaterClock _rpt_clock[6] = {};
+  uint8_t _rpt_next = 0;
+  void trackHeard(const ContactInfo& contact);
+#endif
 
   void userLedHandler();
 
@@ -110,6 +124,14 @@ public:
              BaseChatMesh* mesh, uint32_t ble_pin, const char* ver, const char* build_date);
 
   void gotoHomeScreen() { setCurrScreen(home); }
+#if UI_THEMES
+  void enterChargeClock();
+  void exitChargeClock();
+  int  heardLastHour() const;
+  const char* lastHeardName() const { return _last_heard_name; }
+  int  lastHeardRssi() const { return _last_heard_rssi; }
+  NodePrefs* getPrefs() const { return _node_prefs; }
+#endif
   void showAlert(const char* text, int duration_millis);
   int  getMsgCount() const { return _msgcount; }
   bool hasDisplay() const { return _display != NULL; }

@@ -5,6 +5,48 @@
 #include <RTClib.h>
 #if UI_THEMES
   #include "Themes.h"
+  #ifdef ST7789_COLOR_FB
+    #define UI_CHARGE_CLOCK 1
+    #include "ClockFont.h"
+  #endif
+#endif
+
+#if UI_THEMES
+// ---- local time helpers (time zone offset + optional US daylight saving) ----
+static uint8_t dayOfWeek(int y, int m, int d) {   // 0 = Sunday
+  static const uint8_t t[] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
+  if (m < 3) y -= 1;
+  return (y + y/4 - y/100 + y/400 + t[m-1] + d) % 7;
+}
+// is US daylight saving in effect, given local *standard* time?
+static bool isUSDaylightSaving(const DateTime& std_local) {
+  int y = std_local.year(), m = std_local.month(), d = std_local.day(), h = std_local.hour();
+  if (m < 3 || m > 11) return false;
+  if (m > 3 && m < 11) return true;
+  if (m == 3) {   // starts second Sunday of March, 2:00 standard time
+    int start = 8 + (7 - dayOfWeek(y, 3, 8)) % 7;
+    return d > start || (d == start && h >= 2);
+  }
+  // ends first Sunday of November, 2:00 daylight time (= 1:00 standard time)
+  int end = 1 + (7 - dayOfWeek(y, 11, 1)) % 7;
+  return d < end || (d == end && h < 1);
+}
+static uint32_t toLocalTime(uint32_t utc, const NodePrefs* prefs) {
+  uint32_t local = (uint32_t)((int64_t)utc + (int64_t)(prefs->tz_offset * 3600.0f));
+  if (prefs->ui_dst && isUSDaylightSaving(DateTime(local))) local += 3600;
+  return local;
+}
+// "7:25" / "19:25" (am_pm gets "AM"/"PM" or "" in 24-hour mode)
+static void formatClock(const DateTime& dt, bool h24, char* hhmm, size_t n, const char** am_pm) {
+  if (h24) {
+    snprintf(hhmm, n, "%02d:%02d", dt.hour(), dt.minute());
+    if (am_pm) *am_pm = "";
+  } else {
+    int h = dt.hour() % 12;  if (h == 0) h = 12;
+    snprintf(hhmm, n, "%d:%02d", h, dt.minute());
+    if (am_pm) *am_pm = dt.hour() < 12 ? "AM" : "PM";
+  }
+}
 #endif
 #ifdef ENABLE_WIFI_INTERFACE
   #include <WiFi.h>
@@ -144,6 +186,11 @@ class HomeScreen : public UIScreen {
 #endif
 #if UI_THEMES
     THEME,
+    CLOCK_FMT,
+  #ifdef UI_CHARGE_CLOCK
+    CHARGE_CLOCK,
+    SCREEN_FLIP,
+  #endif
 #endif
 #ifndef UI_NO_HIBERNATE
     SHUTDOWN,
@@ -164,6 +211,20 @@ class HomeScreen : public UIScreen {
   uint32_t disc_node_req_tag = 0;
   uint32_t disc_nodes_count = 0;
   uint32_t discovery_req_time = 0;
+#endif
+
+#if UI_THEMES
+  void renderSettingPage(DisplayDriver& display, const char* title, const char* value) {
+    display.setColor(UIColor::corp_blue);
+    display.setTextSize(1);
+    display.drawTextCentered(display.width() / 2, 18, title);
+    display.setColor(UIColor::primary_txt);
+    display.setTextSize(2);
+    display.drawTextCentered(display.width() / 2, 29, value);
+    display.setTextSize(1);
+    display.setColor(UIColor::secondary_txt);
+    display.drawTextCentered(display.width() / 2, 64 - 11, "change: " PRESS_LABEL);
+  }
 #endif
 
   void renderBatteryIndicator(DisplayDriver& display, uint16_t batteryMilliVolts) {
@@ -355,13 +416,25 @@ public:
       bool rtc_valid = (raw_now >= MIN_VALID_RTC_EPOCH);
       const bool compact_screen = (display.height() < 120);
 
-      char time_str[8] = "--:--";
+      char time_str[12] = "--:--";
       char date_str[12] = "";
       if (_node_prefs->ui_show_clock) {
         if (rtc_valid) {
+#if UI_THEMES
+          DateTime dt (toLocalTime(raw_now, _node_prefs));
+          const char* ampm;
+          char hhmm[8];
+          formatClock(dt, _node_prefs->ui_clock24, hhmm, sizeof(hhmm), &ampm);
+          snprintf(time_str, sizeof(time_str), *ampm ? "%s %s" : "%s", hhmm, ampm);
+          if (!_node_prefs->ui_clock24) {   // US style date with the 12-hour clock
+            snprintf(date_str, sizeof(date_str), compact_screen ? "%02d/%02d/%02d" : "%02d/%02d/%d",
+                     dt.month(), dt.day(), compact_screen ? dt.year() % 100 : dt.year());
+          } else
+#else
           uint32_t local_now = (uint32_t)((int64_t)raw_now + (int64_t)(_node_prefs->tz_offset * 3600.0f));
           DateTime dt (local_now);
           snprintf(time_str, sizeof(time_str), "%02d:%02d", dt.hour(), dt.minute());
+#endif
           if (compact_screen) {
             snprintf(date_str, sizeof(date_str), "%02d/%02d/%02d", dt.day(), dt.month(), dt.year() % 100);
           } else {
@@ -695,6 +768,16 @@ public:
       display.setTextSize(1);
       display.setColor(UIColor::secondary_txt);
       display.drawTextCentered(display.width() / 2, 64 - 11, "next: " PRESS_LABEL);
+    } else if (_page == HomePage::CLOCK_FMT) {
+      static const char* fmt_names[] = { "12h + DST", "12h", "24h + DST", "24h" };
+      renderSettingPage(display, "Clock", fmt_names[(_node_prefs->ui_clock24 ? 2 : 0) + (_node_prefs->ui_dst ? 0 : 1)]);
+  #ifdef UI_CHARGE_CLOCK
+    } else if (_page == HomePage::CHARGE_CLOCK) {
+      static const char* cc_names[] = { "Off", "Wide", "Tall" };
+      renderSettingPage(display, "Charging clock", cc_names[_node_prefs->ui_charge_clock % 3]);
+    } else if (_page == HomePage::SCREEN_FLIP) {
+      renderSettingPage(display, "Screen", _node_prefs->ui_flip ? "Upside down" : "Normal");
+  #endif
 #endif
 #ifndef UI_NO_HIBERNATE
     } else if (_page == HomePage::SHUTDOWN) {
@@ -788,6 +871,27 @@ public:
       _task->getMesh()->savePrefs();
       return true;
     }
+    if (c == KEY_ENTER && _page == HomePage::CLOCK_FMT) {
+      // cycle: 12h + DST -> 12h -> 24h + DST -> 24h
+      int s = ((_node_prefs->ui_clock24 ? 2 : 0) + (_node_prefs->ui_dst ? 0 : 1) + 1) % 4;
+      _node_prefs->ui_clock24 = s >= 2;
+      _node_prefs->ui_dst = (s % 2) == 0;
+      _task->getMesh()->savePrefs();
+      return true;
+    }
+  #ifdef UI_CHARGE_CLOCK
+    if (c == KEY_ENTER && _page == HomePage::CHARGE_CLOCK) {
+      // cycle: Wide -> Tall -> Off
+      _node_prefs->ui_charge_clock = (_node_prefs->ui_charge_clock + 1) % 3;
+      _task->getMesh()->savePrefs();
+      return true;
+    }
+    if (c == KEY_ENTER && _page == HomePage::SCREEN_FLIP) {
+      _node_prefs->ui_flip = !_node_prefs->ui_flip;
+      _task->getMesh()->savePrefs();
+      return true;
+    }
+  #endif
 #endif
 #ifndef UI_NO_HIBERNATE
     if (c == KEY_ENTER && _page == HomePage::SHUTDOWN) {
@@ -890,6 +994,159 @@ public:
   }
 };
 
+#ifdef UI_CHARGE_CLOCK
+// ---------------------------------------------------------------------------
+// Charging clock: shown (dimmed) instead of switching the screen off while on USB power
+// ---------------------------------------------------------------------------
+#ifndef CHARGE_CLOCK_DIM_DAY
+  #define CHARGE_CLOCK_DIM_DAY    70    // backlight level 0-255
+#endif
+#ifndef CHARGE_CLOCK_DIM_NIGHT
+  #define CHARGE_CLOCK_DIM_NIGHT  14    // 10 PM - 7 AM
+#endif
+static constexpr uint32_t CC_MIN_VALID_EPOCH = 1735689600UL;   // 2025-01-01
+
+class ChargeClockScreen : public UIScreen {
+  UITask* _task;
+  mesh::RTCClock* _rtc;
+
+  int battPercent() {
+    int mv = _task->getBattMilliVolts();
+    int pct = ((mv - BATT_MIN_MILLIVOLTS) * 100) / (BATT_MAX_MILLIVOLTS - BATT_MIN_MILLIVOLTS);
+    return pct < 0 ? 0 : pct > 100 ? 100 : pct;
+  }
+  // "<prefix><name><suffix>", shortening the name until it fits max_w pixels (ASCII only:
+  // the bitmap fonts can't measure multi-byte characters)
+  void fitName(ST7789Display& d, char* out, size_t n, const char* prefix, const char* name,
+               const char* suffix, const uint8_t* font, int max_w) {
+    char nm[32];
+    StrHelper::strncpy(nm, name, sizeof(nm));
+    for (char* p = nm; *p; p++) if ((uint8_t)*p >= 0x80) *p = '?';
+    int len = strlen(nm);
+    while (true) {
+      snprintf(out, n, "%s%s%s", prefix, nm, suffix);
+      if (len <= 1 || d.canvasTextWidth(out, font) <= max_w) break;
+      nm[--len] = 0;
+    }
+  }
+
+public:
+  ChargeClockScreen(UITask* task, mesh::RTCClock* rtc) : _task(task), _rtc(rtc) { }
+
+  bool isNight() {
+    uint32_t now = _rtc->getCurrentTime();
+    if (now < CC_MIN_VALID_EPOCH) return false;
+    DateTime dt(toLocalTime(now, _task->getPrefs()));
+    return dt.hour() >= 22 || dt.hour() < 7;
+  }
+
+  int render(DisplayDriver& display) override {
+    ST7789Display& d = (ST7789Display&) display;
+    NodePrefs* prefs = _task->getPrefs();
+    bool tall = prefs->ui_charge_clock == 2;
+    d.canvasSetTall(tall);
+    const int W = d.canvasWidth(), H = d.canvasHeight();
+
+    uint32_t now = _rtc->getCurrentTime();
+    bool valid = now >= CC_MIN_VALID_EPOCH;
+    DateTime dt(valid ? toLocalTime(now, prefs) : 0);
+    char hhmm[8] = "--:--", date[20] = "Waiting for time", line[48];
+    const char* ampm = "";
+    if (valid) {
+      static const char* days[] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+      static const char* months[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+      formatClock(dt, prefs->ui_clock24, hhmm, sizeof(hhmm), &ampm);
+      snprintf(date, sizeof(date), "%s, %s %d", days[dt.dayOfTheWeek()], months[dt.month() - 1], dt.day());
+    }
+    int pct = battPercent();
+    bool full = pct >= 95;
+    int msgs = _task->getMsgCount();
+    int heard = _task->heardLastHour();
+    const char* last = _task->lastHeardName();
+
+    // status row: bolt + charge
+    d.setColor(UIColor::warning_txt);
+    d.canvasXbm(4, 3, full ? plug_icon : charging_icon, 8, 8, 2);
+    d.setColor(UIColor::primary_txt);
+    snprintf(line, sizeof(line), full ? "Full" : "%d%%", pct);
+    d.canvasText(24, 1, line, ArialMT_Plain_16);
+
+    if (!tall) {
+      if (msgs > 0) {
+        d.setColor(UIColor::warning_txt);
+        snprintf(line, sizeof(line), "%d new", msgs);
+        d.canvasText(W - 4, 1, line, ArialMT_Plain_16, 2);
+      }
+      // big clock, with AM/PM to its right
+      int tw = d.canvasTextWidth(hhmm, ClockDigits_Large);
+      int aw = *ampm ? d.canvasTextWidth(ampm, ArialMT_Plain_16) + 4 : 0;
+      int x0 = (W - tw - aw) / 2;
+      d.setColor(UIColor::primary_txt);
+      d.canvasText(x0, 24, hhmm, ClockDigits_Large);
+      if (*ampm) {
+        d.setColor(UIColor::corp_blue);
+        d.canvasText(x0 + tw + 4, 24 + 44 - 18, ampm, ArialMT_Plain_16);
+      }
+      d.setColor(UIColor::secondary_txt);
+      d.canvasText(W / 2, 74, date, ArialMT_Plain_16, 1);
+      if (heard > 0) {
+        char pre[16], suf[8];
+        snprintf(pre, sizeof(pre), last[0] ? "Heard %d | " : "Heard %d", heard);
+        snprintf(suf, sizeof(suf), " %d", _task->lastHeardRssi());
+        fitName(d, line, sizeof(line), pre, last, last[0] ? suf : "", ArialMT_Plain_16, W - 8);
+        d.setColor(UIColor::corp_blue);
+        d.canvasText(W / 2, 98, line, ArialMT_Plain_16, 1);
+      }
+    } else {
+      // battery icon top right
+      d.setColor(UIColor::corp_blue);
+      d.canvasRect(W - 34, 4, 26, 13);
+      d.canvasFill(W - 8, 8, 3, 5);
+      d.canvasFill(W - 32, 6, (22 * pct) / 100, 9);
+      // clock stacked: time, AM/PM, date
+      d.setColor(UIColor::primary_txt);
+      d.canvasText(W / 2, 38, hhmm, ClockDigits_Small, 1);
+      if (*ampm) {
+        d.setColor(UIColor::corp_blue);
+        d.canvasText(W / 2, 78, ampm, ArialMT_Plain_16, 1);
+      }
+      d.setColor(UIColor::secondary_txt);
+      d.canvasText(W / 2, 104, date, ArialMT_Plain_16, 1);
+      d.canvasFill(20, 132, W - 40, 1);
+      if (msgs > 0) {
+        d.setColor(UIColor::warning_txt);
+        snprintf(line, sizeof(line), "%d new msg%s", msgs, msgs == 1 ? "" : "s");
+        d.canvasText(W / 2, 142, line, ArialMT_Plain_16, 1);
+      }
+      if (heard > 0) {
+        d.setColor(UIColor::corp_blue);
+        snprintf(line, sizeof(line), "Heard %d node%s", heard, heard == 1 ? "" : "s");
+        d.canvasText(W / 2, 172, line, ArialMT_Plain_16, 1);
+        if (last[0]) {
+          char suf[8];
+          snprintf(suf, sizeof(suf), " %d", _task->lastHeardRssi());
+          fitName(d, line, sizeof(line), "", last, suf, ArialMT_Plain_16, W - 6);
+          d.canvasText(W / 2, 192, line, ArialMT_Plain_16, 1);
+        }
+      }
+    }
+    // charge bar along the bottom edge
+    d.setColor(UIColor::corp_blue);
+    d.canvasFill(0, H - 4, (W * (full ? 100 : pct)) / 100, 4);
+    d.canvasSetTall(false);
+
+    // redraw just after the next minute ticks over
+    int secs = valid ? 60 - (int)(now % 60) : 30;
+    return secs * 1000 + 200;
+  }
+
+  bool handleInput(char c) override {
+    _task->exitChargeClock();   // any button wakes to the normal screens
+    return true;
+  }
+};
+#endif
+
 void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* node_prefs, MultiSerialInterface* serial,
                    BaseChatMesh* mesh, uint32_t ble_pin, const char* ver, const char* build_date)
 {
@@ -936,6 +1193,9 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
   splash = new SplashScreen(this, ver, build_date);
   home = new HomeScreen(this, &rtc_clock, sensors, node_prefs);
   msg_preview = new MsgPreviewScreen(this, &rtc_clock);
+#ifdef UI_CHARGE_CLOCK
+  charge_clock = new ChargeClockScreen(this, &rtc_clock);
+#endif
   setCurrScreen(splash);
 }
 
@@ -1021,10 +1281,87 @@ void UITask::onChannelMessageRecv(mesh::Packet *pkt, ChannelDetails& channel_det
 
 void UITask::onQueueSizeChanged(int msgcount) {
   _msgcount = msgcount;
+#if UI_THEMES
+  if (curr != NULL && curr == charge_clock) {   // stay on the charging clock, just redraw
+    _next_refresh = 0;
+    return;
+  }
+#endif
   if (msgcount == 0) {
     gotoHomeScreen();
   }
 }
+
+#if UI_THEMES
+void UITask::enterChargeClock() {
+  if (charge_clock == NULL) return;
+  setCurrScreen(charge_clock);
+  _next_refresh = 0;
+}
+
+void UITask::exitChargeClock() {
+  if (curr == charge_clock) gotoHomeScreen();
+#ifdef UI_CHARGE_CLOCK
+  if (_display) ((ST7789Display*)_display)->setBacklight(255);
+#endif
+  _auto_off = millis() + _node_prefs->ui_auto_off_delay * 1000;
+  _next_refresh = 0;
+}
+
+int UITask::heardLastHour() const {
+  uint32_t now = millis() / 1000;
+  int n = 0;
+  for (auto& h : _heard) if (h.key != 0 && now - h.at <= 3600) n++;
+  return n;
+}
+
+// Called for every advert we process: keeps "heard" stats, and sets the clock from
+// repeaters when the phone isn't connected (needs two repeaters that agree).
+void UITask::trackHeard(const ContactInfo& contact) {
+  uint32_t key;
+  memcpy(&key, contact.id.pub_key, 4);
+  if (key == 0) key = 1;
+  uint32_t now_s = millis() / 1000;
+
+  int slot = 0;
+  for (int i = 0; i < (int)(sizeof(_heard) / sizeof(_heard[0])); i++) {
+    if (_heard[i].key == key) { slot = i; break; }
+    if (_heard[i].at < _heard[slot].at || _heard[i].key == 0) slot = i;   // oldest/empty
+  }
+  _heard[slot].key = key;
+  _heard[slot].at = now_s;
+  StrHelper::strncpy(_last_heard_name, contact.name, sizeof(_last_heard_name));
+  _last_heard_rssi = (int16_t) radio_driver.getLastRSSI();
+
+  // --- time from repeaters ---
+  static constexpr uint32_t MIN_VALID_EPOCH = 1735689600UL;   // 2025-01-01
+  if (contact.type != ADV_TYPE_REPEATER || hasConnection()) return;
+  if (contact.last_advert_timestamp < MIN_VALID_EPOCH) return;
+  int64_t base = (int64_t)contact.last_advert_timestamp - (int64_t)now_s;   // their clock, minus our uptime
+
+  const int N = sizeof(_rpt_clock) / sizeof(_rpt_clock[0]);
+  int idx = -1;
+  for (int i = 0; i < N; i++) if (_rpt_clock[i].key == key) { idx = i; break; }
+  if (idx < 0) { idx = _rpt_next; _rpt_next = (_rpt_next + 1) % N; }
+  _rpt_clock[idx].key = key;
+  _rpt_clock[idx].base = base;
+
+  for (int i = 0; i < N; i++) {
+    if (i == idx || _rpt_clock[i].key == 0) continue;
+    int64_t diff = _rpt_clock[i].base - base;
+    if (diff < 0) diff = -diff;
+    if (diff <= 120) {   // two different repeaters agree within 2 minutes
+      int64_t agreed = (_rpt_clock[i].base < base ? _rpt_clock[i].base : base) + now_s;
+      uint32_t ours = rtc_clock.getCurrentTime();
+      if (agreed > (int64_t)ours + 60) {   // only ever move the clock forward
+        rtc_clock.setCurrentTime((uint32_t)agreed);
+        MESH_DEBUG_PRINTLN("UITask: clock set from repeaters");
+      }
+      break;
+    }
+  }
+}
+#endif
 
 void UITask::onDiscoveredContact(ContactInfo &contact, bool is_new, uint8_t path_len, const uint8_t* path) {
   if (!hasConnection()) {
@@ -1032,6 +1369,10 @@ void UITask::onDiscoveredContact(ContactInfo &contact, bool is_new, uint8_t path
   }
 
   ((HomeScreen *) home)->addToRecents(contact);
+#if UI_THEMES
+  trackHeard(contact);
+  if (curr == charge_clock) _next_refresh = 0;
+#endif
 }
 
 void UITask::onControlDataRecv(const mesh::Packet* packet) {
@@ -1251,6 +1592,40 @@ void UITask::loop() {
 
   if (curr) curr->poll();
 
+#if UI_THEMES
+  if (_node_prefs->ui_theme != _applied_theme) {   // theme changed (page or CLI)
+    _node_prefs->ui_theme = _applied_theme = applyUITheme(_node_prefs->ui_theme);
+    _next_refresh = 0;
+  }
+#endif
+#ifdef UI_CHARGE_CLOCK
+  if (_display != NULL) {
+    ST7789Display* tft = (ST7789Display*) _display;
+    if (tft->isFlipped() != (bool)_node_prefs->ui_flip) {
+      tft->setFlip(_node_prefs->ui_flip);
+      _next_refresh = 0;
+    }
+    bool powered = board.isExternalPowered();
+    if (curr == charge_clock) {
+      if (!powered || !_node_prefs->ui_charge_clock) {   // unplugged (or feature turned off):
+        exitChargeClock();                                // back to normal, screen times out as usual
+      } else {
+        _auto_off = millis() + _node_prefs->ui_auto_off_delay * 1000;   // never time out
+      }
+    } else if (powered && !_was_powered && _node_prefs->ui_charge_clock && !_display->isOn()
+               && millis() - ui_started_at > BOOT_SCREEN_MILLIS) {
+      _display->turnOn();      // plugged in while the screen was off
+      enterChargeClock();
+    }
+    _was_powered = powered;
+    uint8_t level = 255;
+    if (curr == charge_clock) {
+      level = ((ChargeClockScreen*)charge_clock)->isNight() ? CHARGE_CLOCK_DIM_NIGHT : CHARGE_CLOCK_DIM_DAY;
+    }
+    if (_display->isOn()) tft->setBacklight(level);
+  }
+#endif
+
   if (_display != NULL && _display->isOn()) {
     if (millis() >= _next_refresh && curr) {
       _display->startFrame();
@@ -1281,6 +1656,12 @@ void UITask::loop() {
       }
 #endif
       if (millis() > _auto_off) {
+#ifdef UI_CHARGE_CLOCK
+        if (_node_prefs->ui_charge_clock && board.isExternalPowered()) {
+          if (curr != charge_clock) enterChargeClock();   // dim clock instead of screen off
+          _auto_off = millis() + _node_prefs->ui_auto_off_delay * 1000;
+        } else
+#endif
         if (_node_prefs->ui_auto_off_blank &&
               !(_node_prefs->ui_auto_off_keep_msgs 
                           && curr == msg_preview)) { 

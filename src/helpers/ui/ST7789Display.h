@@ -32,6 +32,10 @@ class ST7789Display : public DisplayDriver {
   uint8_t  _npal = 0;
   uint8_t  _cur = 1;
   bool     _force_full = true;
+  bool     _flip = false;           // rotate whole UI 180 degrees (software)
+  uint8_t  _backlight = 255;        // 255 = full, lower = PWM dimmed
+  bool     _canvas_tall = false;    // canvas drawing rotated 90 degrees (portrait)
+  uint32_t _last_pal_hash = 0;
   const uint8_t* _font = nullptr;
 
   uint8_t palIndex(ColorVal c);
@@ -42,6 +46,11 @@ class ST7789Display : public DisplayDriver {
   }
   void fillPx(int x, int y, int w, int h, uint8_t idx);
   void copyTextBits(int y0, int y1);
+  inline void canvasPlot(int cx, int cy, uint8_t idx) {
+    if (_canvas_tall) plot(COLOR_FB_W - 1 - cy, cx, idx);   // portrait: rotate 90 degrees
+    else plot(cx, cy, idx);
+  }
+  void applyBacklight();
 #endif
 public:
 #if defined(HELTEC_VISION_MASTER_T190)
@@ -68,4 +77,24 @@ public:
   void drawXbm(int x, int y, const uint8_t* bits, int w, int h) override;
   uint16_t getTextWidth(const char* str) override;
   void endFrame() override;
+
+#ifdef ST7789_COLOR_FB
+  // --- extras for colour builds ---
+  void setFlip(bool flip) { if (flip != _flip) { _flip = flip; _force_full = true; } }
+  bool isFlipped() const { return _flip; }
+  void setBacklight(uint8_t level);          // 255 = full brightness
+  uint8_t getBacklight() const { return _backlight; }
+
+  // Pixel-level "canvas" drawing (used by the charging clock). Coordinates are real panel
+  // pixels; in tall mode the canvas is 135 wide x 240 high and rotated onto the panel.
+  void canvasSetTall(bool tall) { _canvas_tall = tall; }
+  int  canvasWidth() const  { return _canvas_tall ? COLOR_FB_H : COLOR_FB_W; }
+  int  canvasHeight() const { return _canvas_tall ? COLOR_FB_W : COLOR_FB_H; }
+  void canvasFill(int x, int y, int w, int h);
+  void canvasRect(int x, int y, int w, int h);
+  // draws text with the given OLEDDisplay font; align: 0 = left, 1 = centre, 2 = right (x is the anchor)
+  int  canvasText(int x, int y, const char* str, const uint8_t* font, uint8_t align = 0);
+  int  canvasTextWidth(const char* str, const uint8_t* font);
+  void canvasXbm(int x, int y, const uint8_t* bits, int w, int h, int scale = 1);
+#endif
 };

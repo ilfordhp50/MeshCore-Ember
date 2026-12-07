@@ -2272,6 +2272,32 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     return true;
   }
 #ifdef DISPLAY_CLASS
+#if UI_THEMES
+  {
+    // colour-theme fork settings: set/get ui.theme | ui.clock24 | ui.dst | ui.charge_clock | ui.flip
+    struct { const char* name; uint8_t* val; uint8_t max; } ui_opts[] = {
+      { "theme", &_prefs.ui_theme, 255 }, { "clock24", &_prefs.ui_clock24, 1 }, { "dst", &_prefs.ui_dst, 1 },
+      { "charge_clock", &_prefs.ui_charge_clock, 2 }, { "flip", &_prefs.ui_flip, 1 },
+    };
+    for (auto& o : ui_opts) {
+      char key[24];
+      snprintf(key, sizeof(key), "set ui.%s ", o.name);
+      if (strncmp(command, key, strlen(key)) == 0) {
+        int v = atoi(&command[strlen(key)]);
+        if (v < 0 || v > o.max) { strcpy(reply, "Error: out of range"); return true; }
+        *o.val = (uint8_t)v;
+        savePrefs();
+        sprintf(reply, "> now %d", v);
+        return true;
+      }
+      snprintf(key, sizeof(key), "get ui.%s", o.name);
+      if (strcmp(command, key) == 0) {
+        sprintf(reply, "> %d", *o.val);
+        return true;
+      }
+    }
+  }
+#endif
   if (memcmp(command, "set ui.show_clock", 17) == 0) {
     _prefs.ui_show_clock = atoi(&command[17]) ? 1 : 0;
     savePrefs();

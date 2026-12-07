@@ -277,33 +277,46 @@ class ST7789Spi : public OLEDDisplay {
   
 
 #ifdef ST7789_COLOR_FB
-  // Push rows [y0, y1) of a 4-bit indexed framebuffer (2 pixels per byte, high nibble first).
-  // 'pal' holds 16 RGB565 colours, already byte-swapped for SPI.
-  void pushIndexedRows(const uint8_t* fb, const uint16_t* pal, uint16_t y0, uint16_t y1) {
+  // Push framebuffer rows [y0, y1) of a 4-bit indexed framebuffer (2 pixels per byte, high
+  // nibble first). 'pal' holds 16 RGB565 colours, already byte-swapped for SPI.
+  // With flip=true the image is rotated 180 degrees in software (no MADCTL change).
+  void pushIndexedRows(const uint8_t* fb, const uint16_t* pal, uint16_t y0, uint16_t y1, bool flip = false) {
     static uint16_t line[320];
     uint16_t w = displayWidth > 320 ? 320 : displayWidth;
     uint16_t bpr = (displayWidth + 1) / 2;
     set_CS(LOW);
     _spi->beginTransaction(_spiSettings);
-    // the panel has one more physical row than displayHeight (the stock mono path pushes
-    // 8-row pages, so it covered it); fill that extra row with the background colour (pal[0])
-    for (uint16_t y = y0; y < y1 && y <= displayHeight; y++) {
-      if (y == displayHeight) {
-        for (uint16_t x = 0; x < w; x++) line[x] = pal[0];
-      } else {
-        const uint8_t* row = fb + y * bpr;
-        for (uint16_t x = 0; x < w; x++) {
-          uint8_t b = row[x >> 1];
-          line[x] = pal[(x & 1) ? (b & 0x0F) : (b >> 4)];
-        }
+    for (uint16_t y = y0; y < y1 && y < displayHeight; y++) {
+      const uint8_t* row = fb + y * bpr;
+      for (uint16_t x = 0; x < w; x++) {
+        uint8_t b = row[x >> 1];
+        line[flip ? (w - 1 - x) : x] = pal[(x & 1) ? (b & 0x0F) : (b >> 4)];
       }
-      setAddrWindow(0, y, w, 1);
+      setAddrWindow(0, flip ? (displayHeight - 1 - y) : y, w, 1);
 #ifdef ESP_PLATFORM
       _spi->transferBytes((uint8_t *)line, NULL, 2 * w);
 #else
       _spi->transfer(line, NULL, 2 * w);
 #endif
     }
+    _spi->endTransaction();
+    set_CS(HIGH);
+  }
+
+  // Fill one physical panel row with a solid colour (byte-swapped RGB565). The panel has one
+  // more row than displayHeight (the stock mono path pushed 8-row pages, which covered it).
+  void pushSolidRow(uint16_t phys_row, uint16_t colour) {
+    static uint16_t line[320];
+    uint16_t w = displayWidth > 320 ? 320 : displayWidth;
+    for (uint16_t x = 0; x < w; x++) line[x] = colour;
+    set_CS(LOW);
+    _spi->beginTransaction(_spiSettings);
+    setAddrWindow(0, phys_row, w, 1);
+#ifdef ESP_PLATFORM
+    _spi->transferBytes((uint8_t *)line, NULL, 2 * w);
+#else
+    _spi->transfer(line, NULL, 2 * w);
+#endif
     _spi->endTransaction();
     set_CS(HIGH);
   }

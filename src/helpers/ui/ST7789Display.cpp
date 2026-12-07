@@ -1,6 +1,9 @@
 #ifdef ST7789
 
 #include "ST7789Display.h"
+#if defined(ST7789_COLOR_FB) && defined(NRF52_PLATFORM)
+  #include <HardwarePWM.h>
+#endif
 
 #ifndef X_OFFSET
 #define X_OFFSET 0  // No offset needed for landscape
@@ -111,6 +114,9 @@ void ST7789Display::turnOn() {
 }
 
 void ST7789Display::turnOff() {
+#ifdef ST7789_COLOR_FB
+  setBacklight(255);   // release PWM so the pin can be driven off below
+#endif
   digitalWrite(PIN_TFT_VDD_CTL, HIGH);
 #ifdef PIN_TFT_LEDA_CTL_ACTIVE
   digitalWrite(PIN_TFT_LEDA_CTL, !PIN_TFT_LEDA_CTL_ACTIVE);
@@ -243,6 +249,11 @@ void ST7789Display::endFrame() {
   // only push rows whose content (or palette) changed since the last frame
   uint32_t pal_hash = 2166136261u;
   for (uint8_t i = 0; i < 16; i++) { pal_hash = (pal_hash ^ (i < _npal ? _pal[i] : 0)) * 16777619u; }
+  if (_force_full || pal_hash != _last_pal_hash) {
+    // the panel's extra physical row (below the framebuffer) gets the background colour
+    display.pushSolidRow(COLOR_FB_H, _pal[0]);
+    _last_pal_hash = pal_hash;
+  }
   int run_start = -1;
   for (int y = 0; y <= COLOR_FB_H; y++) {
     bool dirty = false;
@@ -255,12 +266,84 @@ void ST7789Display::endFrame() {
     }
     if (dirty && run_start < 0) run_start = y;
     if (!dirty && run_start >= 0) {
-      // a run reaching the last row also repaints the panel's extra bottom row
-      display.pushIndexedRows(_fb, _pal, run_start, y == COLOR_FB_H ? COLOR_FB_H + 1 : y);
+      display.pushIndexedRows(_fb, _pal, run_start, y, _flip);
       run_start = -1;
     }
   }
   _force_full = false;
+}
+
+void ST7789Display::applyBacklight() {
+  if (!_isOn) return;
+#ifdef PIN_TFT_LEDA_CTL_ACTIVE
+  const bool active_high = PIN_TFT_LEDA_CTL_ACTIVE;
+#else
+  const bool active_high = false;   // T114: LOW = backlight on
+#endif
+  if (_backlight >= 255) {
+  #ifdef NRF52_PLATFORM
+    for (int i = 0; i < HWPWM_MODULE_NUM; i++) HwPWMx[i]->removePin(PIN_TFT_LEDA_CTL);
+  #endif
+    pinMode(PIN_TFT_LEDA_CTL, OUTPUT);
+    digitalWrite(PIN_TFT_LEDA_CTL, active_high ? HIGH : LOW);
+  } else {
+    analogWrite(PIN_TFT_LEDA_CTL, active_high ? _backlight : (255 - _backlight));
+  }
+}
+
+void ST7789Display::setBacklight(uint8_t level) {
+  if (level == _backlight) return;
+  _backlight = level;
+  applyBacklight();
+}
+
+void ST7789Display::canvasFill(int x, int y, int w, int h) {
+  for (int yy = y; yy < y + h; yy++)
+    for (int xx = x; xx < x + w; xx++)
+      if (xx >= 0 && yy >= 0 && xx < canvasWidth() && yy < canvasHeight()) canvasPlot(xx, yy, _cur);
+}
+
+void ST7789Display::canvasRect(int x, int y, int w, int h) {
+  canvasFill(x, y, w, 1);  canvasFill(x, y + h - 1, w, 1);
+  canvasFill(x, y, 1, h);  canvasFill(x + w - 1, y, 1, h);
+}
+
+int ST7789Display::canvasTextWidth(const char* str, const uint8_t* font) {
+  display.setFont(font);
+  int w = display.getStringWidth(str);
+  display.setFont(_font ? _font : ArialMT_Plain_16);
+  return w;
+}
+
+int ST7789Display::canvasText(int x, int y, const char* str, const uint8_t* font, uint8_t align) {
+  // render into the (otherwise unused) 1-bit text buffer at row 0, then copy with rotation
+  display.setFont(font);
+  int w = display.getStringWidth(str);
+  int fh = pgm_read_byte(font + 1);
+  int x0 = (align == 1) ? x - w / 2 : (align == 2) ? x - w : x;
+  memset(_textbuf, 0, sizeof(_textbuf));
+  display.setColor(OLEDDISPLAY_COLOR::WHITE);
+  display.drawString(0, 0, str);
+  for (int ty = 0; ty < fh && ty < COLOR_FB_H; ty++) {
+    const uint8_t* page = _textbuf + (ty >> 3) * COLOR_FB_W;
+    uint8_t mask = 1 << (ty & 7);
+    for (int tx = 0; tx < w && tx < COLOR_FB_W; tx++) {
+      if (page[tx] & mask) {
+        int cx = x0 + tx, cy = y + ty;
+        if (cx >= 0 && cy >= 0 && cx < canvasWidth() && cy < canvasHeight()) canvasPlot(cx, cy, _cur);
+      }
+    }
+  }
+  display.setFont(_font ? _font : ArialMT_Plain_16);
+  return w;
+}
+
+void ST7789Display::canvasXbm(int x, int y, const uint8_t* bits, int w, int h, int scale) {
+  int bpr = (w + 7) / 8;
+  for (int by = 0; by < h; by++)
+    for (int bx = 0; bx < w; bx++)
+      if (pgm_read_byte(bits + by * bpr + bx / 8) & (0x80 >> (bx & 7)))
+        canvasFill(x + bx * scale, y + by * scale, scale, scale);
 }
 
 #else  // mono path (original)
