@@ -346,7 +346,9 @@ static void morph(const uint8_t* src, uint8_t* tmp, uint8_t* dst, int w, int h, 
 void ST7789Display::canvasGlyphLayers(int x, int y, const char* str, const uint8_t* font, uint8_t align,
                                       int n, const uint8_t* fx, const uint8_t* r, const ColorVal* cols) {
   enum { GW = 56, GH = 72 };
-  static uint8_t m[GW * GH], t[GW * GH], o[GW * GH];
+  static uint8_t m[GW * GH], o[GW * GH];
+  static_assert(GW * GH <= sizeof(_textbuf), "scratch must fit the text buffer");
+  uint8_t* t = _textbuf;     // free once the glyph has been copied into m (saves 4 KB of RAM)
   int pad = 0;
   for (int i = 0; i < n; i++) if (fx[i] == 1 && r[i] > pad) pad = r[i];
   int w = renderToTextBuf(str, font);

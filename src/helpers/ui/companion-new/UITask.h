@@ -113,6 +113,7 @@ class UITask : public AbstractUITask {
   int8_t  _nf_hist[NF_HIST];
   uint8_t _nf_n = 0, _nf_head = 0;
   unsigned long _nf_next_at = 0;
+  uint32_t _nf_sig = 0;
   uint8_t _led_level = 0;
   bool onMessageWhileCharging();
   void fadeInFromDark();

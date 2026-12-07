@@ -311,6 +311,7 @@ struct AdvertPath {
   uint8_t type;         // ADV_TYPE_*
   uint8_t hops;         // 0 = heard directly
   int16_t rssi;         // signal of the last hop
+  uint32_t seen_s;      // uptime seconds when heard: ages and order survive clock changes
 #endif
 };
 #if UI_THEMES
@@ -393,9 +394,14 @@ class HomeScreen : public UIScreen {
     int bl = (a & 31) + (((b & 31) - (a & 31)) * num) / den;
     return (ColorVal)((r << 11) | (g << 5) | bl);
   }
-  #define GP_GOOD  RGB565(0x50,0xDC,0x78)
-  #define GP_FAIR  RGB565(0xFA,0xD2,0x3C)
-  #define GP_POOR  RGB565(0xF0,0x5A,0x50)
+  // status colours, darker on light themes so they stay readable
+  static bool gpLightBg() {
+    ColorVal c = UIColor::window_bkg;
+    return ((c >> 11) & 31) * 2 + ((c >> 5) & 63) + (c & 31) * 2 > 150;   // ~ luminance above half
+  }
+  #define GP_GOOD  (gpLightBg() ? RGB565(0x1E,0x8C,0x3C) : RGB565(0x50,0xDC,0x78))
+  #define GP_FAIR  (gpLightBg() ? RGB565(0xC0,0x80,0x00) : RGB565(0xFA,0xD2,0x3C))
+  #define GP_POOR  (gpLightBg() ? RGB565(0xC0,0x30,0x28) : RGB565(0xF0,0x5A,0x50))
   #define GP_PILLTXT RGB565(0x10,0x10,0x10)
   #define GP_TOP   36        // first free panel row below the page dots (active dot ends at row 34)
   ColorVal gpCard()  { return mix565(UIColor::window_bkg, UIColor::primary_txt, 1, 7); }
@@ -413,7 +419,13 @@ class HomeScreen : public UIScreen {
   void gpFitText(ST7789Display& d, char* out, size_t n, const char* src, const uint8_t* font, int max_w) {
     char tmp[34];
     StrHelper::strncpy(tmp, src, sizeof(tmp));
-    for (char* p = tmp; *p; p++) if ((uint8_t)*p >= 0x80 || (uint8_t)*p < 0x20) *p = '?';
+    char* w = tmp;                                     // one '?' per non-ASCII character
+    for (const char* p = tmp; *p; p++) {
+      uint8_t c = (uint8_t)*p;
+      if (c >= 0x80 && c < 0xC0) continue;             // UTF-8 continuation byte
+      *w++ = (c >= 0x80 || c < 0x20) ? '?' : (char)c;
+    }
+    *w = 0;
     int len = strlen(tmp);
     StrHelper::strncpy(out, tmp, n);
     while (len > 1 && d.canvasTextWidth(out, font) > max_w) {
@@ -442,9 +454,12 @@ class HomeScreen : public UIScreen {
     gpBars(d, 152, GP_TOP + 57, 8, lit, UIColor::corp_blue, 7, 10, 5, 2);
     // BW / SF / CR tiles
     char bw[12];
-    snprintf(bw, sizeof(bw), "%.1f", _node_prefs->bw);
-    int bl = strlen(bw);
-    if (bl > 2 && bw[bl - 1] == '0' && bw[bl - 2] == '.') bw[bl - 2] = 0;   // 125.0 -> 125
+    snprintf(bw, sizeof(bw), "%.2f", _node_prefs->bw);        // 31.25, 62.5, 125
+    for (int bl = strlen(bw); bl > 0 && (bw[bl - 1] == '0' || bw[bl - 1] == '.'); bl--) {
+      char last = bw[bl - 1];
+      bw[bl - 1] = 0;
+      if (last == '.') break;
+    }
     StrHelper::strncpy(b, bw, sizeof(b));
     char sf[6], cr[8];
     snprintf(sf, sizeof(sf), "%d", _node_prefs->sf);
@@ -505,7 +520,7 @@ class HomeScreen : public UIScreen {
     for (int i = 0; i < RECENT_KEEP; i++) {          // newest first
       if (recent[i].name[0] == 0) continue;
       int j = n++;
-      while (j > 0 && recent[order[j - 1]].recv_timestamp < recent[i].recv_timestamp) { order[j] = order[j - 1]; j--; }
+      while (j > 0 && recent[order[j - 1]].seen_s < recent[i].seen_s) { order[j] = order[j - 1]; j--; }
       order[j] = i;
     }
     if (n == 0) {
@@ -513,7 +528,7 @@ class HomeScreen : public UIScreen {
       d.canvasText(120, 70, "No recent adverts", ArialMT_Plain_16, 1);
       return;
     }
-    uint32_t now = _rtc->getCurrentTime();
+    uint32_t now = uptimeSecs();
     for (int r = 0; r < n && r < 5; r++) {
       const AdvertPath* a = &recent[order[r]];
       int y = GP_TOP + r * 19;
@@ -539,7 +554,7 @@ class HomeScreen : public UIScreen {
       }
       // age pill: green under 5 min, yellow under 30, grey after
       char age[8];
-      uint32_t secs = (now > a->recv_timestamp) ? now - a->recv_timestamp : 0;
+      uint32_t secs = now - a->seen_s;
       if (secs < 60) snprintf(age, sizeof(age), "%lus", (unsigned long)secs);
       else if (secs < 3600) snprintf(age, sizeof(age), "%lum", (unsigned long)(secs / 60));
       else if (secs < 100UL * 3600) snprintf(age, sizeof(age), "%luh", (unsigned long)(secs / 3600));
@@ -548,7 +563,7 @@ class HomeScreen : public UIScreen {
       int px = 236 - aw;
       d.setColor(secs < 300 ? GP_GOOD : secs < 1800 ? GP_FAIR : gpTrack());
       d.canvasRoundRect(px, y + 3, aw, 15, 7, true);
-      d.setColor(secs < 1800 ? GP_PILLTXT : UIColor::primary_txt);
+      d.setColor(secs >= 1800 ? UIColor::primary_txt : gpLightBg() ? UIColor::window_bkg : GP_PILLTXT);
       d.canvasText(px + aw / 2, y + 4, age, ArialMT_Plain_10, 1);
       // signal bars when heard directly; hop count when it came through repeaters
       int sx;
@@ -761,7 +776,7 @@ public:
     int slot = -1, oldest = 0;
     for (int i = 0; i < RECENT_KEEP; i++) {
       if (recent[i].name[0] && memcmp(recent[i].key, contact.id.pub_key, 4) == 0) { slot = i; break; }
-      if (recent[oldest].name[0] && (!recent[i].name[0] || recent[i].recv_timestamp < recent[oldest].recv_timestamp))
+      if (recent[oldest].name[0] && (!recent[i].name[0] || recent[i].seen_s < recent[oldest].seen_s))
         oldest = i;
     }
     AdvertPath* p = &recent[slot >= 0 ? slot : oldest];
@@ -769,6 +784,7 @@ public:
     if (p->name[0] == 0) StrHelper::strncpy(p->name, "?", sizeof(p->name));
     memcpy(p->key, contact.id.pub_key, 4);
     p->recv_timestamp = _rtc->getCurrentTime();
+    p->seen_s = uptimeSecs();
     p->type = contact.type;
     p->hops = hops;
     p->rssi = rssi;
@@ -1671,14 +1687,14 @@ class ChargeClockScreen : public UIScreen {
   }
   // tube brightness during a switch-over: old fades out, new strikes with a flicker
   // honeycomb for a w x h tube, computed once per tube size: 0 none, 1 mesh, 2 mesh in the lit oval
+  // (one cache: only one tube size is on screen at a time)
   const uint8_t* meshFor(int w, int h) {
-    static uint8_t cache[2][48 * 90];
-    static int cw[2] = { 0, 0 }, ch_[2] = { 0, 0 };
+    static uint8_t cache[48 * 90];
+    static int cw = 0, ch_ = 0;
     if (w > 48 || h > 90) return NULL;
-    for (int i = 0; i < 2; i++) if (cw[i] == w && ch_[i] == h) return cache[i];
-    int slot = cw[0] == 0 ? 0 : 1;
-    uint8_t* m = cache[slot];
-    memset(m, 0, sizeof(cache[slot]));
+    if (cw == w && ch_ == h) return cache;
+    uint8_t* m = cache;
+    memset(m, 0, sizeof(cache));
     const float s = 6.0f, rh = s * 0.866f;
     float ecx = w / 2.0f, ecy = 10 + (h - 28) / 2.0f, erx = (w - 11) / 2.0f, ery = (h - 28) / 2.0f;
     int row = 0;
@@ -1697,7 +1713,7 @@ class ChargeClockScreen : public UIScreen {
         }
       }
     }
-    cw[slot] = w; ch_[slot] = h;
+    cw = w; ch_ = h;
     return m;
   }
   int nixieLevel(float p, bool old) {
@@ -2286,7 +2302,10 @@ void UITask::loop() {
   if ((long)(millis() - _nf_next_at) >= 0) {           // noise floor history for the Radio page
     _nf_next_at = millis() + 10000;
     int nf = radio_driver.getNoiseFloor();
-    if (nf < 0 && nf > -150) {                          // 0 = not measured yet
+    // start the history over when the radio settings change (old readings no longer compare)
+    uint32_t sig = (uint32_t)(_node_prefs->freq * 1000) ^ ((uint32_t)(_node_prefs->bw * 100) << 8) ^ ((uint32_t)_node_prefs->sf << 24);
+    if (sig != _nf_sig) { _nf_sig = sig; _nf_n = 0; }
+    if (nf < 0 && nf >= -128) {                         // 0 = not measured yet; fits int8
       _nf_hist[_nf_head] = (int8_t)nf;
       _nf_head = (_nf_head + 1) % NF_HIST;
       if (_nf_n < NF_HIST) _nf_n++;
