@@ -937,7 +937,7 @@ public:
   #ifdef UI_CHARGE_CLOCK
     } else if (_page == HomePage::CHARGE_CLOCK) {
       static const char* cc_names[] = { "Off", "Wide", "Tall", "Flip", "Tall flip", "Nixie", "Tall nixie" };
-      renderSettingPage(display, "Charging clock", cc_names[_node_prefs->ui_charge_clock % 7]);
+      renderSettingPage(display, "Charging clock", cc_names[_node_prefs->ui_charge_clock < 7 ? _node_prefs->ui_charge_clock : 1]);
     } else if (_page == HomePage::SCREEN_FLIP) {
       renderSettingPage(display, "Screen", _node_prefs->ui_flip ? "Upside down" : "Normal");
   #endif
@@ -1206,7 +1206,7 @@ enum ChargeClockStyle : uint8_t { CC_OFF = 0, CC_WIDE, CC_TALL, CC_FLIP, CC_FLIP
 #define NX_GLOW2    RGB565(0xC8,0x3C,0x0A)
 #define NX_STROKE   RGB565(0xFF,0x82,0x1E)
 #define NX_CORE     RGB565(0xFF,0xE8,0xAA)
-#define NX_SOCKET   RGB565(0x1E,0x18,0x18)
+#define NX_SOCKET   NX_DEPTH1  // shares the tube shade (keeps a palette slot free)
 #define NX_AMBER    RGB565(0xD2,0x78,0x32)
 #define NX_DIM      RGB565(0x82,0x48,0x24)
 #define NX_GHOST    RGB565(0x34,0x14,0x10)
@@ -1293,6 +1293,7 @@ class ChargeClockScreen : public UIScreen {
       if (p < 0.5f) {                                            // old top half folding down
         float k = 1.0f - p * 2.0f;
         int top = hy - (int)((hy - y) * k);
+        if (top < y + 3) top = y + 3;                            // keep the rounded corners
         d.setColor(card);
         d.canvasFill(x + 1, top, w - 2, hy - top);
         d.setColor(digit);
@@ -1300,6 +1301,7 @@ class ChargeClockScreen : public UIScreen {
       } else {                                                   // new bottom half unfolding
         float k = (p - 0.5f) * 2.0f;
         int bot = hy + (int)((y + h - hy) * k);
+        if (bot > y + h - 3) bot = y + h - 3;
         d.setColor(card);
         d.canvasFill(x + 1, hy, w - 2, bot - hy);
         d.setColor(digit);
@@ -1320,36 +1322,29 @@ class ChargeClockScreen : public UIScreen {
     d.canvasFillEllipse(x + 5, y + 10, x + w - 6, y + h - 18);
     d.setColor(NX_GLASS);
     d.canvasRoundRect(x, y, w, h - 6, 6, false);
-    // honeycomb mesh: brighter in the middle where the digit lights it
-    const float s = 6.0f, rh = s * 0.866f;
-    float ecx = x + w / 2.0f, ecy = y + 10 + (h - 28) / 2.0f, erx = (w - 11) / 2.0f, ery = (h - 28) / 2.0f;
-    int row = 0;
-    for (float yy = y + 3; yy < y + h - 9; yy += rh, row++) {
-      for (float xx = x + 3 - s * 3 + ((row & 1) ? s * 1.5f : 0); xx < x + w - 3; xx += s * 3) {
-        for (int k = 0; k < 6; k++) {
-          float a1 = k * 1.0472f, a2 = (k + 1) * 1.0472f;
-          float x1 = xx + s * 0.95f * cosf(a1), y1 = yy + s * 0.95f * sinf(a1);
-          float x2 = xx + s * 0.95f * cosf(a2), y2 = yy + s * 0.95f * sinf(a2);
-          for (int t = 0; t < 8; t++) {
-            int px = (int)lroundf(x1 + (x2 - x1) * t / 7.0f), py = (int)lroundf(y1 + (y2 - y1) * t / 7.0f);
-            if (px < x + 2 || px >= x + w - 2 || py < y + 3 || py >= y + h - 9) continue;
-            float ex = (px - ecx) / erx, ey = (py - ecy) / ery;
-            d.setColor((level > 0 && ex * ex + ey * ey <= 1.0f) ? NX_MESH_LIT : NX_MESH);
-            d.canvasFill(px, py, 1, 1);
-          }
+    // honeycomb mesh, brighter in the middle where the digit lights it
+    const uint8_t* mesh = meshFor(w, h);
+    bool lit = level > 0 && ch >= '0' && ch <= '9';
+    for (int pass = 0; pass < 2; pass++) {
+      d.setColor(pass ? NX_MESH_LIT : NX_MESH);
+      for (int my = 0; my < h; my++)
+        for (int mx = 0; mx < w; mx++) {
+          uint8_t v = mesh ? mesh[my * w + mx] : 0;
+          if (v && ((v == 2 && lit) ? 1 : 0) == pass) d.canvasFill(x + mx, y + my, 1, 1);
         }
-      }
     }
     int fh = pgm_read_byte(font + 1);
     int ty = y + (h - 6 - fh) / 2, cx = x + w / 2;
     d.setColor(NX_GHOST);                                         // the other cathodes, unlit
     d.canvasGlyphFx(cx + 1, ty, ch == '8' ? "0" : "8", font, 1, 3, 2);
-    if (level > 0 && ch >= '0' && ch <= '9') {
+    if (lit) {
       char s2[2] = { ch, 0 };
-      if (level == 2) { d.setColor(NX_GLOW1); d.canvasGlyphFx(cx, ty, s2, font, 1, 1, 3); }
-      d.setColor(level == 2 ? NX_GLOW2 : NX_GLOW1); d.canvasGlyphFx(cx, ty, s2, font, 1, 1, 1);
-      d.setColor(level == 2 ? NX_STROKE : NX_GLOW2); d.canvasGlyphFx(cx, ty, s2, font, 1, 0, 0);
-      if (level == 2) { d.setColor(NX_CORE); d.canvasGlyphFx(cx, ty, s2, font, 1, 2, 2); }
+      static const uint8_t FX_LIT[4] = { 1, 1, 0, 2 }, R_LIT[4] = { 3, 1, 0, 2 };
+      static const uint8_t FX_DIM[2] = { 1, 0 }, R_DIM[2] = { 1, 0 };
+      static const ColorVal C_LIT[4] = { NX_GLOW1, NX_GLOW2, NX_STROKE, NX_CORE };
+      static const ColorVal C_DIM[2] = { NX_GLOW1, NX_GLOW2 };
+      if (level == 2) d.canvasGlyphLayers(cx, ty, s2, font, 1, 4, FX_LIT, R_LIT, C_LIT);
+      else d.canvasGlyphLayers(cx, ty, s2, font, 1, 2, FX_DIM, R_DIM, C_DIM);
     }
     d.setColor(NX_SOCKET);
     d.canvasFill(x - 1, y + h - 6, w + 2, 6);
@@ -1362,7 +1357,37 @@ class ChargeClockScreen : public UIScreen {
     d.setColor(NX_CORE);  d.canvasFill(cx - 1, cy - 1, 3, 3);
   }
   // tube brightness during a switch-over: old fades out, new strikes with a flicker
-  int nixieLevel(int i, float p, bool old) {
+  // honeycomb for a w x h tube, computed once per tube size: 0 none, 1 mesh, 2 mesh in the lit oval
+  const uint8_t* meshFor(int w, int h) {
+    static uint8_t cache[2][48 * 90];
+    static int cw[2] = { 0, 0 }, ch_[2] = { 0, 0 };
+    if (w > 48 || h > 90) return NULL;
+    for (int i = 0; i < 2; i++) if (cw[i] == w && ch_[i] == h) return cache[i];
+    int slot = cw[0] == 0 ? 0 : 1;
+    uint8_t* m = cache[slot];
+    memset(m, 0, sizeof(cache[slot]));
+    const float s = 6.0f, rh = s * 0.866f;
+    float ecx = w / 2.0f, ecy = 10 + (h - 28) / 2.0f, erx = (w - 11) / 2.0f, ery = (h - 28) / 2.0f;
+    int row = 0;
+    for (float yy = 3; yy < h - 9; yy += rh, row++) {
+      for (float xx = 3 - s * 3 + ((row & 1) ? s * 1.5f : 0); xx < w - 3; xx += s * 3) {
+        for (int k = 0; k < 6; k++) {
+          float a1 = k * 1.0472f, a2 = (k + 1) * 1.0472f;
+          float x1 = xx + s * 0.95f * cosf(a1), y1 = yy + s * 0.95f * sinf(a1);
+          float x2 = xx + s * 0.95f * cosf(a2), y2 = yy + s * 0.95f * sinf(a2);
+          for (int t = 0; t < 8; t++) {
+            int px = (int)lroundf(x1 + (x2 - x1) * t / 7.0f), py = (int)lroundf(y1 + (y2 - y1) * t / 7.0f);
+            if (px < 2 || px >= w - 2 || py < 3 || py >= h - 9) continue;
+            float ex = (px - ecx) / erx, ey = (py - ecy) / ery;
+            m[py * w + px] = (ex * ex + ey * ey <= 1.0f) ? 2 : 1;
+          }
+        }
+      }
+    }
+    cw[slot] = w; ch_[slot] = h;
+    return m;
+  }
+  int nixieLevel(float p, bool old) {
     static const uint8_t seq_new[] = { 0, 0, 0, 1, 2, 1, 2, 2 };
     static const uint8_t seq_old[] = { 2, 1, 0, 0, 0, 0, 0, 0 };
     int f = (int)(p * 8); if (f > 7) f = 7;
@@ -1371,6 +1396,9 @@ class ChargeClockScreen : public UIScreen {
 
 public:
   ChargeClockScreen(UITask* task, mesh::RTCClock* rtc) : _task(task), _rtc(rtc) { }
+
+  // forget the last digits shown, so coming back to the clock doesn't animate from an old time
+  void reset() { _have_shown = false; _animating = false; }
 
   bool isNight() {
     uint32_t now = _rtc->getCurrentTime();
@@ -1454,7 +1482,7 @@ public:
         if (!changing) {
           drawTube(d, xs[i], ys[i], tw, th, ch, valid ? 2 : 0, font);
         } else {
-          int lo = nixieLevel(i, p, true), ln = nixieLevel(i, p, false);
+          int lo = nixieLevel(p, true), ln = nixieLevel(p, false);
           if (lo > 0) drawTube(d, xs[i], ys[i], tw, th, _from[i], lo, font);
           else drawTube(d, xs[i], ys[i], tw, th, ch, ln, font);
         }
@@ -1746,6 +1774,7 @@ void UITask::fadeInFromDark() {
 
 void UITask::enterChargeClock() {
   if (charge_clock == NULL) return;
+  ((ChargeClockScreen*)charge_clock)->reset();
   setCurrScreen(charge_clock);
   _next_refresh = 0;
 }
@@ -2073,7 +2102,7 @@ void UITask::loop() {
 #endif
     curr->handleInput(c);
 #ifdef UI_CHARGE_CLOCK
-    if (_fade_phase == 0 && curr != charge_clock && _display != NULL && _display->isOn()) {
+    if (_fade_phase == 0 && curr != charge_clock && curr != splash && _display != NULL && _display->isOn()) {
       _fade_phase = 3;                         // new page appears, then eases up to full
       _fade_from = 140;
       _fade_start = millis();
@@ -2138,7 +2167,10 @@ void UITask::loop() {
     // only work out day/night when it matters (keeps battery use identical to stock)
     bool night = (powered || curr == charge_clock) && ((ChargeClockScreen*)charge_clock)->isNight();
     uint8_t level = 255;
-    if (_prev_screen == splash && curr != splash) fadeInFromDark();   // boot screen -> home
+    // boot screen -> home: fade in, but only if the splash actually faded out (not when it was
+    // replaced by the charging clock, which runs its own fade, or by a message at full brightness)
+    if (_prev_screen == splash && curr != splash && curr != charge_clock && _fade_phase == 0
+        && tft->getBacklight() < 128) fadeInFromDark();
     _prev_screen = curr;
     if (_fade_phase == 2 && curr != charge_clock) _fade_phase = 0;   // left the clock mid fade-in
     uint32_t ft = millis() - _fade_start;

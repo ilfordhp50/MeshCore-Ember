@@ -319,6 +319,66 @@ int ST7789Display::canvasTextWidth(const char* str, const uint8_t* font) {
   return w;
 }
 
+// separable square dilation (grow=true) or erosion of a w x h byte mask by radius r
+static void morph(const uint8_t* src, uint8_t* tmp, uint8_t* dst, int w, int h, int r, bool grow) {
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++) {
+      uint8_t v = grow ? 0 : 1;
+      for (int d = -r; d <= r; d++) {
+        int xx = x + d;
+        uint8_t b = (xx >= 0 && xx < w) ? src[y * w + xx] : 0;
+        if (grow) { if (b) { v = 1; break; } } else if (!b) { v = 0; break; }
+      }
+      tmp[y * w + x] = v;
+    }
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++) {
+      uint8_t v = grow ? 0 : 1;
+      for (int d = -r; d <= r; d++) {
+        int yy = y + d;
+        uint8_t b = (yy >= 0 && yy < h) ? tmp[yy * w + x] : 0;
+        if (grow) { if (b) { v = 1; break; } } else if (!b) { v = 0; break; }
+      }
+      dst[y * w + x] = v;
+    }
+}
+
+void ST7789Display::canvasGlyphLayers(int x, int y, const char* str, const uint8_t* font, uint8_t align,
+                                      int n, const uint8_t* fx, const uint8_t* r, const ColorVal* cols) {
+  enum { GW = 56, GH = 72 };
+  static uint8_t m[GW * GH], t[GW * GH], o[GW * GH];
+  int pad = 0;
+  for (int i = 0; i < n; i++) if (fx[i] == 1 && r[i] > pad) pad = r[i];
+  int w = renderToTextBuf(str, font);
+  int fh = pgm_read_byte(font + 1);
+  int mw = w + 2 * pad, mh = fh + 2 * pad;
+  if (mw > GW || mh > GH) {                 // too big for the scratch masks: slow path
+    for (int i = 0; i < n; i++) { setColor(cols[i]); canvasGlyphFx(x, y, str, font, align, fx[i], r[i]); }
+    return;
+  }
+  for (int yy = 0; yy < mh; yy++)
+    for (int xx = 0; xx < mw; xx++) m[yy * mw + xx] = textBit(xx - pad, yy - pad) ? 1 : 0;
+  int x0 = ((align == 1) ? x - w / 2 : (align == 2) ? x - w : x) - pad, y0 = y - pad;
+  for (int i = 0; i < n; i++) {
+    const uint8_t* src = m;
+    if (fx[i] == 1 || fx[i] == 2) { morph(m, t, o, mw, mh, r[i], fx[i] == 1); src = o; }
+    else if (fx[i] == 3) {
+      morph(m, t, o, mw, mh, r[i], false);
+      for (int k = 0; k < mw * mh; k++) o[k] = m[k] && !o[k];
+      src = o;
+    }
+    setColor(cols[i]);
+    for (int yy = 0; yy < mh; yy++) {
+      int cy = y0 + yy;
+      if (cy < 0 || cy >= canvasHeight()) continue;
+      for (int xx = 0; xx < mw; xx++) {
+        int cx = x0 + xx;
+        if (src[yy * mw + xx] && cx >= 0 && cx < canvasWidth()) canvasPlot(cx, cy, _cur);
+      }
+    }
+  }
+}
+
 int ST7789Display::renderToTextBuf(const char* str, const uint8_t* font) {
   display.setFont(font);
   int w = display.getStringWidth(str);
@@ -389,6 +449,7 @@ void ST7789Display::canvasFillEllipse(int x0, int y0, int x1, int y1) {
 }
 
 void ST7789Display::canvasFillPolygon(const float* xs, const float* ys, int n) {
+  if (n < 3 || n > 16) return;   // crossing buffer holds 16
   if (n < 3) return;
   float ymin = ys[0], ymax = ys[0];
   for (int i = 1; i < n; i++) { if (ys[i] < ymin) ymin = ys[i]; if (ys[i] > ymax) ymax = ys[i]; }

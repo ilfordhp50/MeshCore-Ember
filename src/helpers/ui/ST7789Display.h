@@ -111,6 +111,10 @@ public:
   // glyph effects for glowing text: 0 = plain, 1 = grown by r px, 2 = shrunk by r px,
   // 3 = outline (the glyph minus its r px shrink)
   void canvasGlyphFx(int x, int y, const char* str, const uint8_t* font, uint8_t align, uint8_t fx, int r);
+  // Several effect layers of one string, rendered once (fast path for the nixie digits):
+  // layer i is drawn in cols[i] with effect fx[i] (as canvasGlyphFx) and radius r[i].
+  void canvasGlyphLayers(int x, int y, const char* str, const uint8_t* font, uint8_t align,
+                         int n, const uint8_t* fx, const uint8_t* r, const ColorVal* cols);
   void canvasFillEllipse(int x0, int y0, int x1, int y1);
   void canvasFillPolygon(const float* xs, const float* ys, int n);
   void canvasRoundRect(int x, int y, int w, int h, int r, bool fill);
