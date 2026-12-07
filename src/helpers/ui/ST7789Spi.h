@@ -285,11 +285,17 @@ class ST7789Spi : public OLEDDisplay {
     uint16_t bpr = (displayWidth + 1) / 2;
     set_CS(LOW);
     _spi->beginTransaction(_spiSettings);
-    for (uint16_t y = y0; y < y1 && y < displayHeight; y++) {
-      const uint8_t* row = fb + y * bpr;
-      for (uint16_t x = 0; x < w; x++) {
-        uint8_t b = row[x >> 1];
-        line[x] = pal[(x & 1) ? (b & 0x0F) : (b >> 4)];
+    // the panel has one more physical row than displayHeight (the stock mono path pushes
+    // 8-row pages, so it covered it); fill that extra row with the background colour (pal[0])
+    for (uint16_t y = y0; y < y1 && y <= displayHeight; y++) {
+      if (y == displayHeight) {
+        for (uint16_t x = 0; x < w; x++) line[x] = pal[0];
+      } else {
+        const uint8_t* row = fb + y * bpr;
+        for (uint16_t x = 0; x < w; x++) {
+          uint8_t b = row[x >> 1];
+          line[x] = pal[(x & 1) ? (b & 0x0F) : (b >> 4)];
+        }
       }
       setAddrWindow(0, y, w, 1);
 #ifdef ESP_PLATFORM

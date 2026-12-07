@@ -255,7 +255,8 @@ void ST7789Display::endFrame() {
     }
     if (dirty && run_start < 0) run_start = y;
     if (!dirty && run_start >= 0) {
-      display.pushIndexedRows(_fb, _pal, run_start, y);
+      // a run reaching the last row also repaints the panel's extra bottom row
+      display.pushIndexedRows(_fb, _pal, run_start, y == COLOR_FB_H ? COLOR_FB_H + 1 : y);
       run_start = -1;
     }
   }
