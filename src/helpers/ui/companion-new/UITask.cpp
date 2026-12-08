@@ -2238,6 +2238,7 @@ public:
 enum ChargeClockStyle : uint8_t { CC_OFF = 0, CC_CLASSIC, CC_FLIP, CC_STYLE_COUNT };
 #define CC_FLIP_ANIM_MS   300
 #define CC_ANIM_FRAME_MS  50
+#define CC_DRIFT_STEP_S   5      // the clock moves 1 px every 5 s (crosses the screen in a few minutes)
 
 class ChargeClockScreen : public UIScreen {
   UITask* _task;
@@ -2249,23 +2250,23 @@ class ChargeClockScreen : public UIScreen {
   unsigned long _anim_start = 0;
   int16_t _x = 6, _y = 4;          // block position
   int8_t _vx = 1, _vy = 1;
-  uint32_t _moved_min = 0;          // minute (uptime) of the last drift step
+  uint32_t _moved_step = 0;         // drift step (uptime / CC_DRIFT_STEP_S) last taken
 
   int battPercent() {
     int mv = _task->getBattMilliVolts();
     int pct = ((mv - BATT_MIN_MILLIVOLTS) * 100) / (BATT_MAX_MILLIVOLTS - BATT_MIN_MILLIVOLTS);
     return pct < 0 ? 0 : pct > 100 ? 100 : pct;
   }
-  // one drift step per minute, bouncing inside the screen
+  // glide one pixel every few seconds (diagonally, slower vertically), bouncing off the edges
   void drift(int bw, int bh) {
     int maxx = 128 - bw, maxy = 64 - bh;
     if (maxx < 0) maxx = 0;
     if (maxy < 0) maxy = 0;
-    uint32_t m = uptimeSecs() / 60;
-    if (m != _moved_min) {
-      _moved_min = m;
-      _x += 2 * _vx;
-      _y += _vy;
+    uint32_t st = uptimeSecs() / CC_DRIFT_STEP_S;
+    if (st != _moved_step) {
+      _moved_step = st;
+      _x += _vx;
+      if (st & 1) _y += _vy;
     }
     if (_x <= 0) { _x = 0; _vx = 1; }
     if (_x >= maxx) { _x = maxx; _vx = -1; }
@@ -2458,7 +2459,8 @@ public:
 
     if (_animating) return CC_ANIM_FRAME_MS;
     int secs = valid ? 60 - (int)(now % 60) : 30;
-    return secs * 1000 + 200;
+    if (secs > CC_DRIFT_STEP_S) secs = CC_DRIFT_STEP_S;   // redraw for the next drift step
+    return secs * 1000 + 50;
   }
 
   bool handleInput(char c) override {
