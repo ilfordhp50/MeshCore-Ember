@@ -16,6 +16,9 @@
 #if UI_THEMES && defined(NRF52_PLATFORM)
   #include <HardwarePWM.h>
 #endif
+#if defined(EMBER_MEM_READOUT) && defined(NRF52_PLATFORM)
+  #include <utility/debug.h>    // dbgHeapFree(): test builds show free memory on the Radio page
+#endif
 #if UI_THEMES
 // ---- local time helpers (time zone offset + optional US daylight saving) ----
 static uint8_t dayOfWeek(int y, int m, int d) {   // 0 = Sunday
@@ -480,6 +483,14 @@ class HomeScreen : public UIScreen {
     int gy = GP_TOP + 62;
     d.setColor(UIColor::secondary_txt);
     d.canvasText(4, gy, "Noise floor", ArialMT_Plain_10);
+#if defined(EMBER_MEM_READOUT) && defined(NRF52_PLATFORM)
+    {   // test builds: free heap now, and the lowest seen since boot
+      int hf = dbgHeapFree();
+      int lo = _task->heapMin() < hf ? _task->heapMin() : hf;
+      snprintf(b, sizeof(b), "free %dk / min %dk", hf / 1024, lo / 1024);
+      d.canvasText(124, gy, b, ArialMT_Plain_10, 1);
+    }
+#endif
     d.setColor(UIColor::primary_txt);
     if (nf < 0) snprintf(b, sizeof(b), "%d dBm", nf); else StrHelper::strncpy(b, "--", sizeof(b));
     d.canvasText(W - 4, gy, b, ArialMT_Plain_10, 2);
@@ -2301,6 +2312,10 @@ void UITask::loop() {
 #if UI_THEMES
   if ((long)(millis() - _nf_next_at) >= 0) {           // noise floor history for the Radio page
     _nf_next_at = millis() + 10000;
+#if defined(EMBER_MEM_READOUT) && defined(NRF52_PLATFORM)
+    int hf = dbgHeapFree();
+    if (hf < _heap_min) _heap_min = hf;
+#endif
     int nf = radio_driver.getNoiseFloor();
     // start the history over when the radio settings change (old readings no longer compare)
     uint32_t sig = (uint32_t)(_node_prefs->freq * 1000) ^ ((uint32_t)(_node_prefs->bw * 100) << 8) ^ ((uint32_t)_node_prefs->sf << 24);

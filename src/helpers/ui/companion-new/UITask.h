@@ -114,6 +114,7 @@ class UITask : public AbstractUITask {
   uint8_t _nf_n = 0, _nf_head = 0;
   unsigned long _nf_next_at = 0;
   uint32_t _nf_sig = 0;
+  int _heap_min = 0x7FFFFFFF;
   uint8_t _led_level = 0;
   bool onMessageWhileCharging();
   void fadeInFromDark();
@@ -151,6 +152,7 @@ public:
   void exitChargeClock();
   int  heardLastHour() const;
   // noise floor history for the Radio page: one sample every 10 s, oldest first
+  int  heapMin() const { return _heap_min; }
   int  noiseHistory(int8_t* out, int max) const {
     int n = _nf_n < max ? _nf_n : max;
     for (int i = 0; i < n; i++) out[i] = _nf_hist[(_nf_head + NF_HIST - n + i) % NF_HIST];
