@@ -411,6 +411,7 @@ class HomeScreen : public UIScreen {
     CHARGE_CLOCK,
     #if UI_MONO
     CLOCK_BATT,
+    CLOCK_SPEED,
     #endif
     SCREEN_FLIP,
   #endif
@@ -1563,6 +1564,10 @@ public:
       renderSettingPage(display, "Standby clock", cc_names[_node_prefs->ui_charge_clock < 3 ? _node_prefs->ui_charge_clock : 1]);
     } else if (_page == HomePage::CLOCK_BATT) {
       renderSettingPage(display, "Clock on battery", _node_prefs->ui_clock_batt ? "On" : "Off");
+    } else if (_page == HomePage::CLOCK_SPEED) {
+      static const char* sp_names[] = { "1 (slowest)", "2", "3", "4", "5 (fastest)" };
+      uint8_t sp = _node_prefs->ui_drift_speed;
+      renderSettingPage(display, "Clock drift speed", sp_names[(sp >= 1 && sp <= 5 ? sp : 3) - 1]);
     #else
       static const char* cc_names[] = { "Off", "Wide", "Tall", "Flip", "Tall flip", "Nixie", "Tall nixie" };
       renderSettingPage(display, "Charging clock", cc_names[_node_prefs->ui_charge_clock < 7 ? _node_prefs->ui_charge_clock : 1]);
@@ -1693,6 +1698,12 @@ public:
     #if UI_MONO
     if (c == KEY_ENTER && _page == HomePage::CLOCK_BATT) {
       _node_prefs->ui_clock_batt = !_node_prefs->ui_clock_batt;
+      _task->savePrefsSoon();
+      return true;
+    }
+    if (c == KEY_ENTER && _page == HomePage::CLOCK_SPEED) {
+      uint8_t sp = _node_prefs->ui_drift_speed;
+      _node_prefs->ui_drift_speed = (sp >= 1 && sp < 5) ? sp + 1 : 1;   // 1 -> 2 -> ... -> 5 -> 1
       _task->savePrefsSoon();
       return true;
     }
@@ -2238,7 +2249,11 @@ public:
 enum ChargeClockStyle : uint8_t { CC_OFF = 0, CC_CLASSIC, CC_FLIP, CC_STYLE_COUNT };
 #define CC_FLIP_ANIM_MS   300
 #define CC_ANIM_FRAME_MS  50
-#define CC_DRIFT_STEP_S   5      // the clock moves 1 px every 5 s (crosses the screen in a few minutes)
+// drift speed setting 1-5: seconds between 1 px steps (speed 3 crosses the screen in a few minutes)
+static uint8_t driftStepSecs(uint8_t speed) {
+  static const uint8_t STEP[5] = { 30, 15, 5, 2, 1 };
+  return STEP[(speed >= 1 && speed <= 5 ? speed : 3) - 1];
+}
 
 class ChargeClockScreen : public UIScreen {
   UITask* _task;
@@ -2262,7 +2277,7 @@ class ChargeClockScreen : public UIScreen {
     int maxx = 128 - bw, maxy = 64 - bh;
     if (maxx < 0) maxx = 0;
     if (maxy < 0) maxy = 0;
-    uint32_t st = uptimeSecs() / CC_DRIFT_STEP_S;
+    uint32_t st = uptimeSecs() / driftStepSecs(_task->getPrefs()->ui_drift_speed);
     if (st != _moved_step) {
       _moved_step = st;
       _x += _vx;
@@ -2459,7 +2474,8 @@ public:
 
     if (_animating) return CC_ANIM_FRAME_MS;
     int secs = valid ? 60 - (int)(now % 60) : 30;
-    if (secs > CC_DRIFT_STEP_S) secs = CC_DRIFT_STEP_S;   // redraw for the next drift step
+    int step = driftStepSecs(prefs->ui_drift_speed);
+    if (secs > step) secs = step;                         // redraw for the next drift step
     return secs * 1000 + 50;
   }
 

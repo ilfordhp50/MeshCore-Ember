@@ -101,6 +101,7 @@ public:
   uint8_t ui_rpt_time = 0;       // 1 = set the clock from repeaters (opt-in)
   uint8_t ui_led_breathe = 1;    // 1 = red LED breathes while on USB power
   uint8_t ui_clock_batt = 0;     // mono builds: 1 = standby clock on battery too (else USB only)
+  uint8_t ui_drift_speed = 3;    // mono builds: standby clock glide speed, 1 (slowest) - 5 (fastest)
 #endif
 #ifdef PIN_GPS_SWITCH
   uint8_t ui_gps_action = 1;
@@ -291,6 +292,7 @@ private:
     def("rpt_time", _parent->ui_rpt_time);
     def("led_breathe", _parent->ui_led_breathe);
     def("clock_batt", _parent->ui_clock_batt);
+    def("drift_speed", _parent->ui_drift_speed);
 #endif
     def("gps_act", _parent->ui_gps_action);
     }

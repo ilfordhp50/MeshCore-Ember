@@ -2279,6 +2279,7 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
       { "theme", &_prefs.ui_theme, 255 }, { "clock24", &_prefs.ui_clock24, 1 }, { "dst", &_prefs.ui_dst, 1 },
 #if UI_MONO
       { "charge_clock", &_prefs.ui_charge_clock, 2 }, { "clock_batt", &_prefs.ui_clock_batt, 1 },
+      { "drift_speed", &_prefs.ui_drift_speed, 5 },
 #else
       { "charge_clock", &_prefs.ui_charge_clock, 6 },
 #endif
