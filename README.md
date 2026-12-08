@@ -29,7 +29,7 @@ To go back, flash the official Wio Tracker L1 companion firmware from flasher.me
 
 **Standby clock (screensaver).** When the screen times out, it dims to a clock instead of switching off.
 - **Classic** (large digits) or **Flip** (outlined flip cards that flip over each minute).
-- The whole clock, with battery, envelope and date, **drifts a couple of pixels every minute** and bounces off the edges. It looks like a screensaver and spreads wear across the OLED to avoid burn-in.
+- The whole clock, with battery, envelope and date, **glides slowly around the screen** and bounces off the edges (**Clock drift speed** 1-5). It looks like a screensaver and spreads wear across the OLED to avoid burn-in.
 - Runs at low contrast, and lower from 10 PM to 7 AM.
 - **On USB only** by default. Turn on **Clock on battery** to show it on battery too (uses more battery than switching the screen off).
 - **Envelope with unread count**: an outline when there's nothing new, filled when you have messages. A new message also makes the screen gently pulse (on battery, for 2 minutes).
@@ -59,6 +59,7 @@ The new pages come after the stock ones. Move with the joystick and **press it i
 | LED on USB | Breathe, Normal | Breathe |
 | Standby clock | Classic, Flip, Off | Classic |
 | Clock on battery | Off, On | Off |
+| Clock drift speed | 1 (slowest, 1 px / 30 s) to 5 (fastest, 1 px / s) | 3 (1 px / 5 s) |
 | Screen | Normal, Upside down | Normal |
 
 Set your **Time zone** first, or the clock will show UTC.
