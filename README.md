@@ -1,169 +1,72 @@
-# Ember
+# Ember Mono
 
-**Ember: a graphical firmware for MeshCore, with themes, clocks and more.**
+**Ember for 128×64 mono OLED devices: clocks, a drifting standby screen and graphical pages, built on MeshCore.**
 
-Ember is an unofficial firmware built on the MeshCore 1.19.0 companion (Bluetooth) firmware, for the **Muzi H2T** and other **Heltec T114** devices. It gives the screen full color and adds clocks, fades and other extras. The radio, Bluetooth, contacts and messaging are stock MeshCore, and it works with the official MeshCore apps.
+This branch is Ember for the **Seeed Wio Tracker L1 family**: the Meshnology N37, Wio Tracker L1 / L1 Pro, and Wio Tracker L1 1W. They have a one-color 128×64 OLED, so this version has no color themes; it has the clock and page features. The color version for the Muzi H2T / Heltec T114 is on the [`h2t-color-themes`](../../tree/h2t-color-themes) branch.
 
-<img src="docs/ember/ember-boot.gif" width="480" alt="Ember boot screen with an animated flame">
+It's an unofficial firmware built on the MeshCore 1.19.0 companion (Bluetooth) firmware. The radio, Bluetooth, contacts and messaging are stock MeshCore, and it works with the official MeshCore apps.
 
-| Version | Status | What it adds |
-| --- | --- | --- |
-| **0.3** | Pre-release | Flip and nixie clock styles, envelope message counter, Nixie theme, animated Ember boot screen |
-| 0.2 | Folded into 0.3 | Charging clock, 12-hour clock with daylight saving, time zone page, holiday themes, breathing backlight and LED, smooth fades, upside-down screen, time from repeaters |
-| 0.1 | Released as "H2T color themes" | Full-color screen, 9 themes, Theme page |
+> **Status: test build (0.1-test).** Use it if you're comfortable flashing and going back to stock.
 
-All settings are changed on the device itself: **short-press** to move between pages, **long-press** to change the setting shown. Every setting is saved and survives a reboot.
+<img src="docs/ember-mono/ember-mono-screens.png" width="720" alt="Ember Mono boot screen, classic and flip standby clocks, Radio, GPS and Recently heard pages">
 
 ## Download and flash
 
-Get the files from the [releases page](../../releases):
+Get the files from the [releases page](../../releases) (look for **Ember Mono**):
 
-| File | Use it for |
+| File | Device |
 | --- | --- |
-| `Ember-0.3.0-H2T.zip` | Web flasher (Custom Firmware) or the nRF Device Firmware Update phone app |
-| `Ember-0.3.0-H2T.uf2` | Drag-and-drop onto the device's USB drive |
+| `Ember-Mono-0.1-test1-N37.zip` / `.uf2` | Meshnology N37, Wio Tracker L1, L1 Pro |
+| `Ember-Mono-0.1-test1-L1-1W.zip` / `.uf2` | Wio Tracker L1 1W |
 
-**Before you flash:** in the MeshCore app, use **Export Config** with everything checked and keep the file somewhere safe. It includes your private key, so don't share it.
+1. In the MeshCore app, use **Export Config** first and keep the file safe.
+2. Open [flasher.meshcore.io](https://flasher.meshcore.io), choose **Custom Firmware**, pick the `.zip` for your device and leave **Erase** off.
+3. Or put the device in update mode and drag the `.uf2` onto the USB drive that appears.
 
-**Web flasher (easiest)**
-1. Plug the H2T into your computer and open [flasher.meshcore.io](https://flasher.meshcore.io) in Chrome or Edge.
-2. Click **Custom Firmware** and choose `Ember-0.3.0-H2T.zip`.
-3. Pick the H2T's serial port. Leave **Erase** off.
-4. Wait for it to finish. The H2T reboots by itself.
+To go back, flash the official Wio Tracker L1 companion firmware from flasher.meshcore.io the same way.
 
-If it fails with "Read timeout", put the H2T into update mode first (**Enter DFU** on the device, or double-tap reset), click **Retry**, and pick the port that just appeared.
+## What it adds
 
-**Drag and drop (.uf2)**
-1. Use **Enter DFU** on the device, or double-tap the reset button.
-2. A USB drive appears (something like `HT-n5262`).
-3. Drag `Ember-0.3.0-H2T.uf2` onto it. The H2T reboots when it's done.
+**Standby clock (screensaver).** When the screen times out, it dims to a clock instead of switching off.
+- **Classic** (large digits) or **Flip** (outlined flip cards that flip over each minute).
+- The whole clock, with battery, envelope and date, **drifts a couple of pixels every minute** and bounces off the edges. It looks like a screensaver and spreads wear across the OLED to avoid burn-in.
+- Runs at low contrast, and lower from 10 PM to 7 AM.
+- **On USB only** by default. Turn on **Clock on battery** to show it on battery too (uses more battery than switching the screen off).
+- **Envelope with unread count**: an outline when there's nothing new, filled when you have messages. A new message also makes the screen gently pulse (on battery, for 2 minutes).
 
-**Going back to stock:** flash the official Heltec T114 companion firmware from flasher.meshcore.io the same way. Nothing else needs undoing.
+**Graphical pages**
+- **Radio:** frequency, TX power, BW/SF/CR chips, a noise-floor gauge and a 10-minute noise graph.
+- **GPS:** fix status, satellite count with bars, latitude, longitude and altitude.
+- **Recently heard:** one row per node, newest first, with a type icon (repeater, companion, room, sensor), signal bars for nodes heard directly or hop count for relayed ones, and age (newest highlighted).
 
-## Color themes
+**Also included**
+- Animated 1-bit Ember boot screen
+- 12-hour or 24-hour clock with US/Canada daylight saving, and a **Time zone** page
+- **Time from repeaters** (optional, off by default): sets the clock from two agreeing repeaters when the phone hasn't connected
+- **LED on USB:** the LED breathes slowly while on USB, faster with unread messages, and stays dark at night
+- Contrast fades between screens
+- **Screen:** rotate 180°
 
-The screen draws in real color, and 15 themes recolor every page: header, text, alerts, pop-ups, icons and page dots.
+## Settings
 
-| Theme | Look |
-| --- | --- |
-| Default | Black background, navy header, white text, yellow alerts |
-| Bluesky | Light blue background, dark blue text |
-| eInk | Off-white background, black text |
-| Pager | Olive LCD green with dark text |
-| Orange | Orange on black |
-| Night | Dim red on black, easy on the eyes after dark |
-| Phosphor | Green on black, like an old terminal |
-| Space | Deep purple with lavender and pink |
-| Magenta | Magenta on black |
-| Christmas | Pine green background, red header, gold accents |
-| Candy Cane | White background, red and green |
-| Frost | Icy blues |
-| Hanukkah | Deep blue with gold and silver |
-| New Year | Black and gold |
-| Nixie | Warm nixie-tube orange on near-black |
+The new pages come after the stock ones. Move with the joystick and **press it in** to change the setting shown.
 
-<img src="docs/h2t/themes-preview.png" width="600" alt="Themes on the H2T home screen">
+| Page | Options | Default |
+| --- | --- | --- |
+| Clock | 12h + DST, 12h, 24h + DST, 24h | 12h + DST |
+| Time zone | US zones first, then all offsets | UTC |
+| Time from repeaters | Off, On | Off |
+| LED on USB | Breathe, Normal | Breathe |
+| Standby clock | Classic, Flip, Off | Classic |
+| Clock on battery | Off, On | Off |
+| Screen | Normal, Upside down | Normal |
 
-**To change:** short-press to the **Theme** page, then long-press to step to the next theme. Battery use is the same for every theme: the backlight draws the same power whatever colors are shown.
-
-## Charging clock
-
-While the H2T is on USB power, the screen fades to a clock instead of switching off when it times out. It also appears when you plug in with the screen off.
-
-<img src="docs/ember/ember-clocks.png" width="720" alt="Classic, flip and nixie clock styles, wide and tall">
-
-It shows:
-- Charge level with a lightning bolt, or "Full" with a plug icon at about 95%
-- The time, with AM/PM, and the day and date
-- An **envelope with the unread message count** at the top right: dim at 0, lit in the theme's alert color when you have messages
-- Nodes heard in the last hour and the last one heard with its signal (classic styles)
-- A charge bar along the bottom edge
-
-**Styles** (long-press on the **Charging clock** page to cycle):
-
-| Style | What it is |
-| --- | --- |
-| Wide / Tall | Large digits; Tall is for the H2T standing on its end |
-| Flip / Tall flip | Split-flap cards that flip over when the minute changes |
-| Nixie / Tall nixie | Glowing nixie tubes with honeycomb mesh and faint unlit digits; the new digit flickers on each minute |
-| Off | Stock behavior: the screen switches off |
-
-In 12-hour mode the flip and nixie styles leave the first card or tube blank before 10:00, like the real thing. If a Tall clock reads sideways the wrong way, turn on **Upside down** on the Screen page.
-
-**Brightness:** low during the day and much lower from 10 PM to 7 AM. Press any button to return to the normal screens at full brightness; unplugging also returns to normal.
-
-## New messages while charging
-
-A message that arrives while the clock is showing makes the backlight breathe, slowly brightening and dimming. At night the peak stays low so it doesn't light up a dark room.
-
-- **Phone connected:** the clock stays up and breathes for about a minute, then clears by itself, since your phone has the message.
-- **Phone not connected:** the message preview opens as usual. Back on the clock, it keeps breathing until you press a button.
-
-## Breathing red LED
-
-On USB power the small red transmit LED fades in and out instead of only flashing: a slow breathe normally, faster and brighter with unread messages, and dark at night unless there are unread messages. On battery it flashes as stock. Turn it off with **LED on USB → Normal**. (The steady red charging light is hardware and can't be changed.)
-
-## Clock, time zone and daylight saving
-
-The home page and the clock show local time, 12-hour by default. The H2T gets the time from the MeshCore app whenever your phone connects.
-
-- **Clock page:** 12h + DST, 12h, 24h + DST, 24h.
-- **Daylight saving** follows the US/Canada rules and only applies to North American zones (Newfoundland through Alaska). Choose a setting without DST in Arizona.
-- **Time zone page:** US zones first (Pacific, Mountain, Central, Eastern, Alaska, Hawaii), then every other offset. Pick your standard-time zone (Pacific = UTC-8) and leave daylight saving to the Clock page.
-
-## Smooth fades
-
-Screens fade instead of snapping: into and out of the charging clock, waking up, flipping pages, the boot screen, and the screen switching off on battery. A button press or a new message during a fade-out cancels it.
-
-## Upside-down screen
-
-The **Screen** page rotates everything 180 degrees, for left-handed use or a device mounted the other way up.
-
-## Time from repeaters (optional, off by default)
-
-Lets the H2T set its clock from nearby repeaters when your phone hasn't connected since it restarted. Because many repeaters have wrong clocks, it is strictly limited: two different repeaters must agree within 2 minutes, it only moves the clock forward and never past 2035, it runs at most once per restart, and never after the app has connected.
-
-## Settings reference
-
-The new pages come after the stock ones, just before Hibernate.
-
-| Page | Options | Default | Console command |
-| --- | --- | --- | --- |
-| Theme | 15 themes | Default | `set ui.theme 0`-`14` |
-| Clock | 12h + DST, 12h, 24h + DST, 24h | 12h + DST | `set ui.clock24 0/1`, `set ui.dst 0/1` |
-| Time zone | US zones, then all offsets | UTC | `set tz.offset -8` |
-| Time from repeaters | Off, On | Off | `set ui.rpt_time 0/1` |
-| LED on USB | Breathe, Normal | Breathe | `set ui.led_breathe 0/1` |
-| Charging clock | Wide, Tall, Flip, Tall flip, Nixie, Tall nixie, Off | Wide | `set ui.charge_clock 0`-`6` |
-| Screen | Normal, Upside down | Normal | `set ui.flip 0/1` |
-
-Console commands only work in MeshCore's rescue mode or from an app's CLI; the pages are the easy way.
-
-## FAQ
-
-**The clock is hours off.** The time zone is still UTC. Set it on the Time zone page.
-
-**The clock shows "--:--" and "Waiting for time".** Connect the MeshCore app once, or turn on Time from repeaters.
-
-**The clock is an hour off in summer.** Check the Clock page shows "+ DST" and the Time zone page shows your standard-time zone.
-
-**The charging clock never appears.** Check the Charging clock page isn't Off and that the cable delivers power. It appears when the screen times out.
-
-**Does any of this use more battery?** On battery, no: the extras only run on USB power.
-
-**Will my contacts, channels and settings survive?** Yes, as long as Erase is left off. Export your config first anyway.
-
-**Can this brick the H2T?** Very unlikely. Flashing replaces the firmware, not the bootloader. If the screen stays blank, double-tap reset to get back to update mode.
-
-**Is this official MeshCore?** No. It's an unofficial fork of MeshCore 1.19.0, built with Claude, with every change checked by independent review passes. The radio and messaging code is unchanged.
+Set your **Time zone** first, or the clock will show UTC.
 
 ## For developers
 
-- `ST7789Display` gets an optional 4-bit indexed color framebuffer (`-D ST7789_COLOR_FB=1`) with a canvas API (text, bitmaps, ellipses, polygons, glyph effects, portrait mode). Only changed rows are sent to the panel.
-- `companion-new/Themes.h` maps themes onto the existing `UIColor` roles (`-D UI_THEMES=1`). Settings are saved in the node prefs.
-- Enabled for `Heltec_t114_companion_radio_ble` and `_usb`; other boards are unchanged.
-
-Build it yourself: `pio run -e Heltec_t114_companion_radio_ble`
+- Enabled with `-D UI_MONO=1` on the `WioTrackerL1_companion_radio_ble/_usb` and `WioTrackerL1-1W_companion_radio_ble` builds. Shared Ember code is used by both the color (`UI_THEMES`) and mono builds; other boards are unchanged.
+- `SH1106Display` gains contrast-as-brightness, 180° rotation and access to Adafruit GFX drawing. Clock digits and the wordmark are generated from Liberation Sans (SIL OFL).
 
 ---
 
