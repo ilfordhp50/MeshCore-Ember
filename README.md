@@ -2,7 +2,15 @@
 
 **Ember: a graphical firmware for MeshCore, with themes, clocks and more.**
 
-Ember is an unofficial firmware built on the MeshCore 1.19.0 companion (Bluetooth) firmware, for the **Muzi H2T** and other **Heltec T114** devices. It gives the screen full color and adds clocks, fades and other extras. The radio, Bluetooth, contacts and messaging are stock MeshCore, and it works with the official MeshCore apps.
+Ember is an unofficial firmware built on the MeshCore 1.19.0 companion (Bluetooth) firmware, for boards built on the **Heltec T114** (nRF52840 with a 240×135 ST7789 color screen). It gives the screen full color and adds clocks, fades and other extras. The radio, Bluetooth, contacts and messaging are stock MeshCore, and it works with the official MeshCore apps.
+
+Builds are named by board, not by the product it's sold in:
+
+| Board (build) | Sold as, for example |
+| --- | --- |
+| **Heltec T114** (with the color screen) | Heltec Mesh Node T114, Muzi H2T |
+
+For boards with a one-color 128×64 OLED (Wio Tracker L1: Meshnology N37, L1 Pro, L1 1W), see **Ember Mono** on the [`ember-mono`](../../tree/ember-mono) branch.
 
 <img src="docs/ember/ember-boot.gif" width="480" alt="Ember boot screen with an animated flame">
 
@@ -20,23 +28,23 @@ Get the files from the [releases page](../../releases):
 
 | File | Use it for |
 | --- | --- |
-| `Ember-0.3.0-H2T.zip` | Web flasher (Custom Firmware) or the nRF Device Firmware Update phone app |
-| `Ember-0.3.0-H2T.uf2` | Drag-and-drop onto the device's USB drive |
+| `Ember-0.3.0-T114.zip` | Web flasher (Custom Firmware) or the nRF Device Firmware Update phone app |
+| `Ember-0.3.0-T114.uf2` | Drag-and-drop onto the device's USB drive |
 
 **Before you flash:** in the MeshCore app, use **Export Config** with everything checked and keep the file somewhere safe. It includes your private key, so don't share it.
 
 **Web flasher (easiest)**
-1. Plug the H2T into your computer and open [flasher.meshcore.io](https://flasher.meshcore.io) in Chrome or Edge.
-2. Click **Custom Firmware** and choose `Ember-0.3.0-H2T.zip`.
-3. Pick the H2T's serial port. Leave **Erase** off.
-4. Wait for it to finish. The H2T reboots by itself.
+1. Plug the device into your computer and open [flasher.meshcore.io](https://flasher.meshcore.io) in Chrome or Edge.
+2. Click **Custom Firmware** and choose `Ember-0.3.0-T114.zip`.
+3. Pick the device's serial port. Leave **Erase** off.
+4. Wait for it to finish. The device reboots by itself.
 
-If it fails with "Read timeout", put the H2T into update mode first (**Enter DFU** on the device, or double-tap reset), click **Retry**, and pick the port that just appeared.
+If it fails with "Read timeout", put the device into update mode first (**Enter DFU** on the device, or double-tap reset), click **Retry**, and pick the port that just appeared.
 
 **Drag and drop (.uf2)**
 1. Use **Enter DFU** on the device, or double-tap the reset button.
 2. A USB drive appears (something like `HT-n5262`).
-3. Drag `Ember-0.3.0-H2T.uf2` onto it. The H2T reboots when it's done.
+3. Drag `Ember-0.3.0-T114.uf2` onto it. The device reboots when it's done.
 
 **Going back to stock:** flash the official Heltec T114 companion firmware from flasher.meshcore.io the same way. Nothing else needs undoing.
 
@@ -68,7 +76,7 @@ The screen draws in real color, and 15 themes recolor every page: header, text, 
 
 ## Charging clock
 
-While the H2T is on USB power, the screen fades to a clock instead of switching off when it times out. It also appears when you plug in with the screen off.
+While the device is on USB power, the screen fades to a clock instead of switching off when it times out. It also appears when you plug in with the screen off.
 
 <img src="docs/ember/ember-clocks.png" width="720" alt="Classic, flip and nixie clock styles, wide and tall">
 
@@ -83,7 +91,7 @@ It shows:
 
 | Style | What it is |
 | --- | --- |
-| Wide / Tall | Large digits; Tall is for the H2T standing on its end |
+| Wide / Tall | Large digits; Tall is for the device standing on its end |
 | Flip / Tall flip | Split-flap cards that flip over when the minute changes |
 | Nixie / Tall nixie | Glowing nixie tubes with honeycomb mesh and faint unlit digits; the new digit flickers on each minute |
 | Off | Stock behavior: the screen switches off |
@@ -105,7 +113,7 @@ On USB power the small red transmit LED fades in and out instead of only flashin
 
 ## Clock, time zone and daylight saving
 
-The home page and the clock show local time, 12-hour by default. The H2T gets the time from the MeshCore app whenever your phone connects.
+The home page and the clock show local time, 12-hour by default. The device gets the time from the MeshCore app whenever your phone connects.
 
 - **Clock page:** 12h + DST, 12h, 24h + DST, 24h.
 - **Daylight saving** follows the US/Canada rules and only applies to North American zones (Newfoundland through Alaska). Choose a setting without DST in Arizona.
@@ -121,7 +129,7 @@ The **Screen** page rotates everything 180 degrees, for left-handed use or a dev
 
 ## Time from repeaters (optional, off by default)
 
-Lets the H2T set its clock from nearby repeaters when your phone hasn't connected since it restarted. Because many repeaters have wrong clocks, it is strictly limited: two different repeaters must agree within 2 minutes, it only moves the clock forward and never past 2035, it runs at most once per restart, and never after the app has connected.
+Lets the device set its clock from nearby repeaters when your phone hasn't connected since it restarted. Because many repeaters have wrong clocks, it is strictly limited: two different repeaters must agree within 2 minutes, it only moves the clock forward and never past 2035, it runs at most once per restart, and never after the app has connected.
 
 ## Settings reference
 
@@ -153,7 +161,7 @@ Console commands only work in MeshCore's rescue mode or from an app's CLI; the p
 
 **Will my contacts, channels and settings survive?** Yes, as long as Erase is left off. Export your config first anyway.
 
-**Can this brick the H2T?** Very unlikely. Flashing replaces the firmware, not the bootloader. If the screen stays blank, double-tap reset to get back to update mode.
+**Can this brick my device?** Very unlikely. Flashing replaces the firmware, not the bootloader. If the screen stays blank, double-tap reset to get back to update mode.
 
 **Is this official MeshCore?** No. It's an unofficial fork of MeshCore 1.19.0, built with Claude, with every change checked by independent review passes. The radio and messaging code is unchanged.
 
