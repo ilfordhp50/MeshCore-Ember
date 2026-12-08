@@ -40,4 +40,18 @@ public:
   void drawXbm(int x, int y, const uint8_t *bits, int w, int h) override;
   uint16_t getTextWidth(const char *str) override;
   void endFrame() override;
+#if UI_MONO
+  // ---- Ember mono extras ----
+  Adafruit_SH1106G& gfx() { return display; }   // lines, circles, triangles, custom fonts
+  uint16_t color() const { return _color; }
+  // "backlight" for OLEDs is the panel contrast (0-255). Only sent when it changes enough,
+  // since each change is an I2C transfer.
+  void setBacklight(uint8_t level);
+  uint8_t getBacklight() const { return _level; }
+  void setFlip(bool f) { _flip = f; display.setRotation(f ? 2 : 0); }
+  bool isFlipped() const { return _flip; }
+private:
+  uint8_t _level = 255, _sent = 255;
+  bool _flip = false;
+#endif
 };

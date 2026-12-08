@@ -45,6 +45,9 @@ void SH1106Display::turnOn()
 {
   display.oled_command(SH110X_DISPLAYON);
   _isOn = true;
+#if UI_MONO
+  display.setContrast(_sent);   // contrast changes made while off apply now
+#endif
 }
 
 void SH1106Display::turnOff()
@@ -116,3 +119,16 @@ void SH1106Display::endFrame()
 {
   display.display();
 }
+
+#if UI_MONO
+void SH1106Display::setBacklight(uint8_t level)
+{
+  _level = level;
+  int diff = (int)level - (int)_sent;
+  if (diff < 0) diff = -diff;
+  // small steps are invisible on an OLED; skip them (but always land exactly on the ends)
+  if (level == _sent || (diff < 3 && level != 0 && level != 255)) return;
+  _sent = level;
+  if (_isOn) display.setContrast(level);
+}
+#endif

@@ -8,18 +8,33 @@
   #ifdef ST7789_COLOR_FB
     #define UI_CHARGE_CLOCK 1
     #include "ClockFont.h"
+    typedef ST7789Display PanelT;     // backlight, flip
   #else
     #error "UI_THEMES needs a colour display driver (ST7789_COLOR_FB)"
   #endif
+#elif UI_MONO
+  // Ember for 128x64 mono OLEDs (Wio Tracker L1 / N37): same clock features, no colour themes
+  #include <helpers/ui/SH1106Display.h>
+  #include "MonoFont.h"
+  #define UI_CHARGE_CLOCK 1
+  typedef SH1106Display PanelT;       // "backlight" = OLED contrast
+  #define CHARGE_CLOCK_DIM_DAY     40   // OLED contrast while the standby clock shows
+  #define CHARGE_CLOCK_DIM_NIGHT    1
+  #define CHARGE_CLOCK_PULSE_NIGHT 40
+#endif
+#if UI_THEMES || UI_MONO
+  #define EMBER_UI 1
+#else
+  #define EMBER_UI 0
 #endif
 
-#if UI_THEMES && defined(NRF52_PLATFORM)
+#if EMBER_UI && defined(NRF52_PLATFORM)
   #include <HardwarePWM.h>
 #endif
 #if defined(EMBER_MEM_READOUT) && defined(NRF52_PLATFORM)
   #include <utility/debug.h>    // dbgHeapFree(): test builds show free memory on the Radio page
 #endif
-#if UI_THEMES
+#if EMBER_UI
 // ---- local time helpers (time zone offset + optional US daylight saving) ----
 static uint8_t dayOfWeek(int y, int m, int d) {   // 0 = Sunday
   static const uint8_t t[] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
@@ -247,6 +262,47 @@ public:
     d.canvasText(120, 118, _build_date, ArialMT_Plain_10, 1);
     return 100;   // ~10 frames a second
   }
+#elif UI_MONO
+  // Ember boot screen for mono OLEDs: a swaying 1-bit flame, the Ember wordmark and versions
+  int render(DisplayDriver& display) override {
+    SH1106Display& d = (SH1106Display&) display;
+    Adafruit_SH1106G& g = d.gfx();
+    float t = (float)(millis() % 3000) / 3000.0f * 6.2832f;
+    const float cx = 20, base = 52, s = 32;
+    static const float BX[13] = { 0, 0.22f, 0.42f, 0.50f, 0.42f, 0.20f, 0, -0.20f, -0.42f, -0.50f, -0.38f, -0.18f, -0.12f };
+    static const float BY[13] = { -1.0f, -0.62f, -0.30f, 0.05f, 0.36f, 0.52f, 0.56f, 0.52f, 0.36f, 0.05f, -0.22f, -0.12f, -0.55f };
+    static const float SC[3] = { 1.0f, 0.72f, 0.46f }, DY[3] = { 0, 0.08f, 0.16f };
+    for (int k = 0; k < 3; k++) {             // white, black, white: a flame with a hot core
+      int16_t xs[13], ys[13];
+      for (int j = 0; j < 13; j++) {
+        float up = BY[j] < 0 ? -BY[j] : 0;
+        float sway = 0.10f * up * sinf(t * 3 + k * 0.7f) + 0.04f * up * sinf(t * 7 + j);
+        float stretch = 1 + 0.06f * up * sinf(t * 5 + k);
+        xs[j] = (int16_t)(cx + (BX[j] + sway) * s * SC[k]);
+        ys[j] = (int16_t)(base - s * 0.56f + BY[j] * stretch * s * SC[k] + DY[k] * s);
+      }
+      // triangle fan from a point inside the flame body
+      int16_t fx = (int16_t)cx, fy = (int16_t)(base - s * 0.56f + (0.2f * SC[k] + DY[k]) * s);
+      uint16_t col = (k == 1) ? SH110X_BLACK : SH110X_WHITE;
+      for (int j = 0; j < 13; j++) {
+        int n = (j + 1) % 13;
+        g.fillTriangle(fx, fy, xs[j], ys[j], xs[n], ys[n], col);
+      }
+    }
+    g.fillRect((int)(cx - 12), (int)base + 2, 25, 3, SH110X_WHITE);     // bed of coals
+    g.drawBitmap(44, 6, ember_wordmark_m, EMBER_WORDMARK_M_W, EMBER_WORDMARK_M_H, SH110X_WHITE);
+    d.setColor(SH110X_WHITE);
+    d.setTextSize(1);
+    d.setCursor(44, 30);
+    d.print("built on");
+    d.setCursor(44, 39);
+    d.print("MeshCore");
+  #ifdef EMBER_VERSION
+    d.setCursor(44, 52);
+    d.print("v" EMBER_VERSION);
+  #endif
+    return 100;   // ~10 frames a second
+  }
 #else
   int render(DisplayDriver& display) override {
     // meshcore logo
@@ -309,7 +365,7 @@ static void formatFixAge(char* buf, size_t size, uint32_t seconds) {
 struct AdvertPath {
   char    name[32];
   uint32_t recv_timestamp;
-#if UI_THEMES
+#if EMBER_UI
   uint8_t key[4];       // public key prefix, so a node heard again updates its row
   uint8_t type;         // ADV_TYPE_*
   uint8_t hops;         // 0 = heard directly
@@ -317,7 +373,7 @@ struct AdvertPath {
   uint32_t seen_s;      // uptime seconds when heard: ages and order survive clock changes
 #endif
 };
-#if UI_THEMES
+#if EMBER_UI
   #define RECENT_KEEP 8   // graphical Recent page: up to 5 shown, newest first, one row per node
 #else
   #define RECENT_KEEP UI_RECENT_LIST_SIZE
@@ -341,8 +397,10 @@ class HomeScreen : public UIScreen {
 #if UI_DISCOVER_SCREEN
     DISCOVERY,
 #endif
-#if UI_THEMES
+#if EMBER_UI
+  #if UI_THEMES
     THEME,
+  #endif
     CLOCK_FMT,
     TIME_ZONE,
     RPT_TIME,
@@ -351,6 +409,9 @@ class HomeScreen : public UIScreen {
   #endif
   #ifdef UI_CHARGE_CLOCK
     CHARGE_CLOCK,
+    #if UI_MONO
+    CLOCK_BATT,
+    #endif
     SCREEN_FLIP,
   #endif
 #endif
@@ -375,7 +436,7 @@ class HomeScreen : public UIScreen {
   uint32_t discovery_req_time = 0;
 #endif
 
-#if UI_THEMES
+#if EMBER_UI
   void renderSettingPage(DisplayDriver& display, const char* title, const char* value) {
     display.setColor(UIColor::corp_blue);
     display.setTextSize(1);
@@ -680,6 +741,216 @@ class HomeScreen : public UIScreen {
   }
 #endif
 #endif
+#if UI_MONO
+  // ---- graphical Radio / GPS / Recent pages for 128x64 mono OLEDs (content below the
+  // header and page dots, rows 18-63) ----
+  #define GM_TOP 18
+  void gmText(SH1106Display& d, int x, int y, const char* s, uint8_t align = 0, uint16_t col = SH110X_WHITE) {
+    d.setTextSize(1);
+    d.setColor(col);
+    int w = d.getTextWidth(s);
+    d.setCursor(align == 1 ? x - w / 2 : align == 2 ? x - w : x, y);
+    d.print(s);
+  }
+  // filled bars for the lit part, outlines for the rest
+  void gmBars(SH1106Display& d, int x, int bottom, int n, int lit, int w, int step, int h0, int dh) {
+    Adafruit_SH1106G& g = d.gfx();
+    for (int i = 0; i < n; i++) {
+      int h = h0 + i * dh;
+      if (i < lit) g.fillRect(x + i * step, bottom - h + 1, w, h, SH110X_WHITE);
+      else g.drawRect(x + i * step, bottom - h + 1, w, h, SH110X_WHITE);
+    }
+  }
+  // ASCII copy of a name (one '?' per non-ASCII character), shortened with ".." to fit
+  void gmFit(SH1106Display& d, char* out, size_t n, const char* src, int max_w) {
+    char tmp[34];
+    char* w = tmp;
+    for (const char* p = src; *p && w < tmp + sizeof(tmp) - 1; p++) {
+      uint8_t c = (uint8_t)*p;
+      if (c >= 0x80 && c < 0xC0) continue;
+      *w++ = (c >= 0x80 || c < 0x20) ? '?' : (char)c;
+    }
+    *w = 0;
+    int len = strlen(tmp);
+    StrHelper::strncpy(out, tmp, n);
+    d.setTextSize(1);
+    while (len > 1 && d.getTextWidth(out) > max_w) {
+      tmp[--len] = 0;
+      snprintf(out, n, "%s..", tmp);
+    }
+  }
+
+  void renderRadioM(SH1106Display& d) {
+    Adafruit_SH1106G& g = d.gfx();
+    char b[24];
+    snprintf(b, sizeof(b), "%.3f MHz", _node_prefs->freq);
+    gmText(d, 0, GM_TOP, b);
+    snprintf(b, sizeof(b), "%ddBm", _node_prefs->tx_power_dbm);
+    gmText(d, 127, GM_TOP, b, 2);
+    // BW / SF / CR chips
+    char bw[12];
+    snprintf(bw, sizeof(bw), "%.2f", _node_prefs->bw);
+    for (int bl = strlen(bw); bl > 0 && (bw[bl - 1] == '0' || bw[bl - 1] == '.'); bl--) {
+      char last = bw[bl - 1];
+      bw[bl - 1] = 0;
+      if (last == '.') break;
+    }
+    char chips[3][12];
+    snprintf(chips[0], sizeof(chips[0]), "BW%s", bw);
+    snprintf(chips[1], sizeof(chips[1]), "SF%d", _node_prefs->sf);
+    snprintf(chips[2], sizeof(chips[2]), "CR4/%d", _node_prefs->cr);
+    int x = 0;
+    for (int i = 0; i < 3; i++) {
+      d.setTextSize(1);
+      int w = d.getTextWidth(chips[i]) + 4;
+      g.drawRoundRect(x, GM_TOP + 10, w, 11, 2, SH110X_WHITE);
+      gmText(d, x + 2, GM_TOP + 12, chips[i]);
+      x += w + 3;
+    }
+    // noise floor: value, a gauge filled up to the reading (-130 quiet .. -90 noisy), history
+    int nf = radio_driver.getNoiseFloor();
+    int y = GM_TOP + 24;
+    gmText(d, 0, y, "Noise");
+    if (nf < 0) snprintf(b, sizeof(b), "%d", nf); else StrHelper::strncpy(b, "--", sizeof(b));
+    gmText(d, 127, y, b, 2);
+    int gx0 = 33, gx1 = 98;
+    g.drawRect(gx0, y + 1, gx1 - gx0, 6, SH110X_WHITE);
+    if (nf < 0) {
+      int v = nf < -130 ? -130 : nf > -90 ? -90 : nf;
+      int fill = (gx1 - gx0 - 2) * (v + 130) / 40;
+      if (fill > 0) g.fillRect(gx0 + 1, y + 2, fill, 4, SH110X_WHITE);
+    }
+    int8_t hist[60];
+    int n = _task->noiseHistory(hist, 60);
+    int top = y + 10, bot = 63;
+    if (n < 2) {
+      gmText(d, 64, top + 2, "collecting...", 1);
+    } else {
+      int lo = hist[0], hi = hist[0];
+      for (int i = 1; i < n; i++) { if (hist[i] < lo) lo = hist[i]; if (hist[i] > hi) hi = hist[i]; }
+      if (hi - lo < 10) { int mid = (hi + lo) / 2; lo = mid - 5; hi = mid + 5; }
+      int px = 0, py = 0;
+      for (int i = 0; i < n; i++) {
+        int xx = 127 - (n - 1 - i) * 127 / 59;
+        int yy = bot - (hist[i] - lo) * (bot - top) / (hi - lo);
+        if (i > 0) g.drawLine(px, py, xx, yy, SH110X_WHITE);
+        px = xx; py = yy;
+      }
+    }
+  }
+
+  void renderRecentM(SH1106Display& d) {
+    Adafruit_SH1106G& g = d.gfx();
+    int order[RECENT_KEEP], n = 0;
+    for (int i = 0; i < RECENT_KEEP; i++) {          // newest first
+      if (recent[i].name[0] == 0) continue;
+      int j = n++;
+      while (j > 0 && recent[order[j - 1]].seen_s < recent[i].seen_s) { order[j] = order[j - 1]; j--; }
+      order[j] = i;
+    }
+    if (n == 0) { gmText(d, 64, 36, "No recent adverts", 1); return; }
+    uint32_t now = uptimeSecs();
+    for (int r = 0; r < n && r < 4; r++) {
+      const AdvertPath* a = &recent[order[r]];
+      int y = GM_TOP + r * 11 + 1;
+      // type icon (5 px wide)
+      if (a->type == ADV_TYPE_REPEATER) {
+        g.drawLine(0, y + 8, 2, y, SH110X_WHITE); g.drawLine(4, y + 8, 2, y, SH110X_WHITE);
+        g.drawFastHLine(1, y + 5, 3, SH110X_WHITE);
+      } else if (a->type == ADV_TYPE_ROOM) {
+        g.fillTriangle(0, y + 4, 2, y + 1, 4, y + 4, SH110X_WHITE);
+        g.fillRect(1, y + 4, 3, 4, SH110X_WHITE);
+      } else if (a->type == ADV_TYPE_SENSOR) {
+        g.drawCircle(2, y + 4, 2, SH110X_WHITE);
+      } else {
+        g.fillCircle(2, y + 2, 1, SH110X_WHITE);
+        g.fillRect(0, y + 5, 5, 3, SH110X_WHITE);
+      }
+      // age: newest (under 5 min) in a filled pill
+      char age[8];
+      uint32_t secs = now - a->seen_s;
+      if (secs < 60) snprintf(age, sizeof(age), "%lus", (unsigned long)secs);
+      else if (secs < 3600) snprintf(age, sizeof(age), "%lum", (unsigned long)(secs / 60));
+      else if (secs < 100UL * 3600) snprintf(age, sizeof(age), "%luh", (unsigned long)(secs / 3600));
+      else snprintf(age, sizeof(age), "%lud", (unsigned long)(secs / 86400));
+      d.setTextSize(1);
+      int aw = d.getTextWidth(age);
+      int ax = 127 - aw;
+      if (secs < 300) {
+        g.fillRoundRect(ax - 3, y - 1, aw + 4, 10, 3, SH110X_WHITE);
+        gmText(d, ax - 1, y, age, 0, SH110X_BLACK);
+        ax -= 3;
+      } else {
+        gmText(d, ax, y, age);
+      }
+      // signal bars when heard directly, hop count when relayed
+      int sx;
+      if (a->hops == 0) {
+        sx = ax - 4 - 15;
+        int bars = a->rssi == 0 ? 0 : a->rssi > -80 ? 4 : a->rssi > -95 ? 3 : a->rssi > -108 ? 2 : 1;
+        gmBars(d, sx, y + 7, 4, bars, 3, 4, 2, 2);
+      } else {
+        char h[8];
+        snprintf(h, sizeof(h), "%dhop", a->hops);
+        int hw = d.getTextWidth(h);
+        sx = ax - 4 - hw;
+        gmText(d, sx, y, h);
+      }
+      char name[36];
+      gmFit(d, name, sizeof(name), a->name, sx - 3 - 8);
+      gmText(d, 8, y, name);
+    }
+  }
+
+  #if ENV_INCLUDE_GPS == 1
+  void renderGpsM(SH1106Display& d) {
+    Adafruit_SH1106G& g = d.gfx();
+    LocationProvider* nmea = sensors.getLocationProvider();
+    char b[24];
+    bool gps_state = _task->getGPSState();
+    bool hw_mismatch = nmea != NULL && nmea->hasHardwareEnableState() && gps_state != nmea->isHardwareEnabled();
+    bool on = gps_state && !hw_mismatch;
+    bool hasFix = false;
+    char age[12] = "";
+    if (nmea != NULL) {
+      uint32_t fix_age = nmea->getLastFixAge();
+      if (fix_age != UINT32_MAX) { formatFixAge(age, sizeof(age), fix_age); hasFix = true; }
+    }
+    // status: solid dot = fix, ring = searching, small dash = off
+    const char* title = nmea == NULL ? "No GPS" : !on ? "GPS off" : hasFix ? "Fix" : "Searching";
+    if (nmea != NULL && on && hasFix) g.fillCircle(3, GM_TOP + 3, 3, SH110X_WHITE);
+    else if (nmea != NULL && on) g.drawCircle(3, GM_TOP + 3, 3, SH110X_WHITE);
+    else g.drawFastHLine(0, GM_TOP + 3, 7, SH110X_WHITE);
+    gmText(d, 10, GM_TOP, title);
+    if (hasFix) { snprintf(b, sizeof(b), "%s ago", age); gmText(d, 127, GM_TOP, b, 2); }
+    if (nmea == NULL) return;
+    // satellites box
+    int sats = nmea->satellitesCount();
+    g.drawRoundRect(0, GM_TOP + 10, 34, 36, 3, SH110X_WHITE);
+    snprintf(b, sizeof(b), "%d", sats);
+    d.setTextSize(2);
+    d.setColor(SH110X_WHITE);
+    int w = d.getTextWidth(b);
+    d.setCursor(17 - w / 2, GM_TOP + 13);
+    d.print(b);
+    gmText(d, 17, GM_TOP + 29, "sats", 1);
+    int sb = sats <= 0 ? 0 : sats < 4 ? 1 : sats < 7 ? 2 : sats < 10 ? 3 : sats < 13 ? 4 : 5;
+    gmBars(d, 5, GM_TOP + 43, 5, sb, 3, 5, 1, 1);
+    // position
+    if (hasFix) {
+      snprintf(b, sizeof(b), "%.4f", nmea->getLatitude() / 1000000.);
+      gmText(d, 38, GM_TOP + 11, "LAT"); gmText(d, 127, GM_TOP + 11, b, 2);
+      snprintf(b, sizeof(b), "%.4f", nmea->getLongitude() / 1000000.);
+      gmText(d, 38, GM_TOP + 22, "LON"); gmText(d, 127, GM_TOP + 22, b, 2);
+      g.fillTriangle(38, GM_TOP + 41, 43, GM_TOP + 34, 48, GM_TOP + 41, SH110X_WHITE);   // mountain
+      snprintf(b, sizeof(b), "%.0f m", nmea->getAltitude() / 1000.);
+      gmText(d, 127, GM_TOP + 34, b, 2);
+    } else {
+      gmText(d, 81, GM_TOP + 22, on ? "Waiting for fix" : "GPS is off", 1);
+    }
+  }
+  #endif
+#endif
 
   void renderBatteryIndicator(DisplayDriver& display, uint16_t batteryMilliVolts) {
     // Convert millivolts to percentage
@@ -781,7 +1052,7 @@ public:
     recent_next_idx = 0;
   }
 
-#if UI_THEMES
+#if EMBER_UI
   void addToRecents(ContactInfo &contact, uint8_t hops = 0, int16_t rssi = 0) {
     // same node again: update its row; otherwise reuse an empty or the oldest row
     int slot = -1, oldest = 0;
@@ -876,7 +1147,7 @@ public:
     }
 #endif
     int y = 14;
-#if UI_THEMES
+#if EMBER_UI
     // more pages in this build: tighten the dot spacing so they all fit
     int step = (HomePage::Count > 1 && 120 / (HomePage::Count - 1) < 10) ? 120 / (HomePage::Count - 1) : 10;
 #else
@@ -901,7 +1172,7 @@ public:
       char date_str[12] = "";
       if (_node_prefs->ui_show_clock) {
         if (rtc_valid) {
-#if UI_THEMES
+#if EMBER_UI
           DateTime dt (toLocalTime(raw_now, _node_prefs));
           const char* ampm;
           char hhmm[8];
@@ -1003,6 +1274,8 @@ public:
     } else if (_page == HomePage::RECENT) {
 #if UI_THEMES
       renderRecentG((ST7789Display&) display);
+#elif UI_MONO
+      renderRecentM((SH1106Display&) display);
 #else
       display.setColor(UIColor::primary_txt);
       int y = 20;
@@ -1035,6 +1308,8 @@ public:
     } else if (_page == HomePage::RADIO) {
 #if UI_THEMES
       renderRadioG((ST7789Display&) display);
+#elif UI_MONO
+      renderRadioM((SH1106Display&) display);
 #else
       display.setColor(UIColor::primary_txt);
       display.setTextSize(1);
@@ -1074,6 +1349,8 @@ public:
     } else if (_page == HomePage::GPS) {
   #if UI_THEMES
       renderGpsG((ST7789Display&) display);
+  #elif UI_MONO
+      renderGpsM((SH1106Display&) display);
   #else
       LocationProvider* nmea = sensors.getLocationProvider();
       char buf[50];
@@ -1249,7 +1526,8 @@ public:
         display.drawTextCentered(display.width() / 2, y, "discover: " PRESS_LABEL);
       }
 #endif
-#if UI_THEMES
+#if EMBER_UI
+  #if UI_THEMES
     } else if (_page == HomePage::THEME) {
       uint8_t t = _node_prefs->ui_theme < UI_THEME_COUNT ? _node_prefs->ui_theme : 0;
       display.setColor(UIColor::corp_blue);
@@ -1261,6 +1539,7 @@ public:
       display.setTextSize(1);
       display.setColor(UIColor::secondary_txt);
       display.drawTextCentered(display.width() / 2, 64 - 11, "next: " PRESS_LABEL);
+  #endif
     } else if (_page == HomePage::CLOCK_FMT) {
       static const char* fmt_names[] = { "12h + DST", "12h", "24h + DST", "24h" };
       renderSettingPage(display, "Clock", fmt_names[(_node_prefs->ui_clock24 ? 2 : 0) + (_node_prefs->ui_dst ? 0 : 1)]);
@@ -1276,8 +1555,15 @@ public:
   #endif
   #ifdef UI_CHARGE_CLOCK
     } else if (_page == HomePage::CHARGE_CLOCK) {
+    #if UI_MONO
+      static const char* cc_names[] = { "Off", "Classic", "Flip" };
+      renderSettingPage(display, "Standby clock", cc_names[_node_prefs->ui_charge_clock < 3 ? _node_prefs->ui_charge_clock : 1]);
+    } else if (_page == HomePage::CLOCK_BATT) {
+      renderSettingPage(display, "Clock on battery", _node_prefs->ui_clock_batt ? "On" : "Off");
+    #else
       static const char* cc_names[] = { "Off", "Wide", "Tall", "Flip", "Tall flip", "Nixie", "Tall nixie" };
       renderSettingPage(display, "Charging clock", cc_names[_node_prefs->ui_charge_clock < 7 ? _node_prefs->ui_charge_clock : 1]);
+    #endif
     } else if (_page == HomePage::SCREEN_FLIP) {
       renderSettingPage(display, "Screen", _node_prefs->ui_flip ? "Upside down" : "Normal");
   #endif
@@ -1368,12 +1654,14 @@ public:
       return true;
     }
 #endif
-#if UI_THEMES
+#if EMBER_UI
+  #if UI_THEMES
     if (c == KEY_ENTER && _page == HomePage::THEME) {
       _node_prefs->ui_theme = applyUITheme((_node_prefs->ui_theme + 1) % UI_THEME_COUNT);
       _task->savePrefsSoon();
       return true;
     }
+  #endif
     if (c == KEY_ENTER && _page == HomePage::CLOCK_FMT) {
       // cycle: 12h + DST -> 12h -> 24h + DST -> 24h
       int s = ((_node_prefs->ui_clock24 ? 2 : 0) + (_node_prefs->ui_dst ? 0 : 1) + 1) % 4;
@@ -1389,11 +1677,23 @@ public:
     }
   #ifdef UI_CHARGE_CLOCK
     if (c == KEY_ENTER && _page == HomePage::CHARGE_CLOCK) {
+    #if UI_MONO
+      // cycle: Classic -> Flip -> Off
+      _node_prefs->ui_charge_clock = (_node_prefs->ui_charge_clock + 1) % 3;
+    #else
       // cycle: Wide -> Tall -> Flip -> Tall flip -> Nixie -> Tall nixie -> Off
       _node_prefs->ui_charge_clock = (_node_prefs->ui_charge_clock + 1) % 7;
+    #endif
       _task->savePrefsSoon();
       return true;
     }
+    #if UI_MONO
+    if (c == KEY_ENTER && _page == HomePage::CLOCK_BATT) {
+      _node_prefs->ui_clock_batt = !_node_prefs->ui_clock_batt;
+      _task->savePrefsSoon();
+      return true;
+    }
+    #endif
     if (c == KEY_ENTER && _page == HomePage::SCREEN_FLIP) {
       _node_prefs->ui_flip = !_node_prefs->ui_flip;
       _task->savePrefsSoon();
@@ -1532,6 +1832,7 @@ public:
 #endif
 static constexpr uint32_t CC_MIN_VALID_EPOCH = 1735689600UL;   // 2025-01-01
 
+#if UI_THEMES
 // clock styles (NodePrefs::ui_charge_clock)
 enum ChargeClockStyle : uint8_t { CC_OFF = 0, CC_WIDE, CC_TALL, CC_FLIP, CC_FLIP_TALL, CC_NIXIE, CC_NIXIE_TALL, CC_STYLE_COUNT };
 
@@ -1926,6 +2227,240 @@ public:
     return true;
   }
 };
+#elif UI_MONO
+// ---------------------------------------------------------------------------
+// Standby clock for 128x64 mono OLEDs: classic or flip cards, the whole block drifting a
+// couple of pixels each minute (screensaver and burn-in protection), shown dim.
+// ---------------------------------------------------------------------------
+enum ChargeClockStyle : uint8_t { CC_OFF = 0, CC_CLASSIC, CC_FLIP, CC_STYLE_COUNT };
+#define CC_FLIP_ANIM_MS   300
+#define CC_ANIM_FRAME_MS  50
+
+class ChargeClockScreen : public UIScreen {
+  UITask* _task;
+  mesh::RTCClock* _rtc;
+  char _shown[5] = "    ";
+  char _from[5] = "    ";
+  bool _have_shown = false;
+  bool _animating = false;
+  unsigned long _anim_start = 0;
+  int16_t _x = 6, _y = 4;          // block position
+  int8_t _vx = 1, _vy = 1;
+  uint32_t _moved_min = 0;          // minute (uptime) of the last drift step
+
+  int battPercent() {
+    int mv = _task->getBattMilliVolts();
+    int pct = ((mv - BATT_MIN_MILLIVOLTS) * 100) / (BATT_MAX_MILLIVOLTS - BATT_MIN_MILLIVOLTS);
+    return pct < 0 ? 0 : pct > 100 ? 100 : pct;
+  }
+  // one drift step per minute, bouncing inside the screen
+  void drift(int bw, int bh) {
+    int maxx = 128 - bw, maxy = 64 - bh;
+    if (maxx < 0) maxx = 0;
+    if (maxy < 0) maxy = 0;
+    uint32_t m = uptimeSecs() / 60;
+    if (m != _moved_min) {
+      _moved_min = m;
+      _x += 2 * _vx;
+      _y += _vy;
+    }
+    if (_x <= 0) { _x = 0; _vx = 1; }
+    if (_x >= maxx) { _x = maxx; _vx = -1; }
+    if (_y <= 0) { _y = 0; _vy = 1; }
+    if (_y >= maxy) { _y = maxy; _vy = -1; }
+  }
+  // status row: power or battery, percent, and the envelope with the unread count
+  void drawStatus(SH1106Display& d, int x, int y, int w, bool powered, int pct, int msgs) {
+    Adafruit_SH1106G& g = d.gfx();
+    char t[8];
+    if (powered) {                                        // lightning bolt
+      g.fillTriangle(x + 3, y, x, y + 4, x + 3, y + 4, SH110X_WHITE);
+      g.fillTriangle(x + 2, y + 3, x + 5, y + 3, x + 2, y + 7, SH110X_WHITE);
+    } else {                                              // small battery
+      g.drawRect(x, y + 1, 9, 6, SH110X_WHITE);
+      g.fillRect(x + 9, y + 3, 1, 2, SH110X_WHITE);
+      g.fillRect(x + 1, y + 2, (7 * pct) / 100, 4, SH110X_WHITE);
+    }
+    snprintf(t, sizeof(t), pct >= 95 && powered ? "Full" : "%d%%", pct);
+    d.setTextSize(1);
+    d.setColor(SH110X_WHITE);
+    d.setCursor(x + 12, y);
+    d.print(t);
+    snprintf(t, sizeof(t), "%d", msgs > 99 ? 99 : msgs);
+    int tw = d.getTextWidth(t);
+    int ex = x + w - tw - 12;
+    if (msgs > 0) {                                       // filled envelope = mail waiting
+      g.fillRect(ex, y + 1, 9, 6, SH110X_WHITE);
+      g.drawLine(ex, y + 1, ex + 4, y + 4, SH110X_BLACK);
+      g.drawLine(ex + 8, y + 1, ex + 4, y + 4, SH110X_BLACK);
+    } else {
+      g.drawRect(ex, y + 1, 9, 6, SH110X_WHITE);
+      g.drawLine(ex, y + 1, ex + 4, y + 4, SH110X_WHITE);
+      g.drawLine(ex + 8, y + 1, ex + 4, y + 4, SH110X_WHITE);
+    }
+    d.setCursor(x + w - tw, y);
+    d.print(t);
+  }
+  // one flip card (white card, black digit); p 0..1 runs the flap over the hinge
+  void drawCard(SH1106Display& d, int x, int y, int w, int h, char from, char to, float p) {
+    Adafruit_SH1106G& g = d.gfx();
+    static GFXcanvas1 cf(22, 28), ct(22, 28);          // glyph scratch, 77 bytes each
+    if (w > 22) w = 22;
+    if (h > 28) h = 28;
+    auto glyph = [&](GFXcanvas1& c, char ch) {
+      c.fillScreen(0);
+      if (ch < '0' || ch > '9') return;
+      char s2[2] = { ch, 0 };
+      c.setFont(&EmberDigitsS);
+      c.setTextColor(1);
+      int16_t bx, by; uint16_t bw, bh;
+      c.getTextBounds(s2, 0, 0, &bx, &by, &bw, &bh);
+      c.setCursor((w - (int)bw) / 2 - bx, (h - (int)bh) / 2 - by);
+      c.print(s2);
+    };
+    glyph(cf, from);
+    glyph(ct, to);
+    int hy = h / 2;
+    g.fillRoundRect(x, y, w, h, 3, SH110X_WHITE);
+    // for each card row: which glyph and which of its rows shows there
+    for (int r = 0; r < h; r++) {
+      GFXcanvas1* src = &ct;
+      int sr = r;
+      if (p < 1.0f && from != to) {
+        if (r < hy) {
+          float k = 1.0f - p * 2.0f;                     // old top flap folding down
+          int ftop = hy - (int)(hy * k);
+          if (p < 0.5f && r >= ftop) { src = &cf; sr = (r - ftop) * hy / (hy - ftop > 0 ? hy - ftop : 1); }
+        } else {
+          float k = (p - 0.5f) * 2.0f;                   // new bottom flap unfolding
+          int fbot = hy + (int)((h - hy) * (k < 0 ? 0 : k));
+          if (p < 0.5f || r >= fbot) src = &cf;
+          else sr = hy + (r - hy) * (h - hy) / (fbot - hy > 0 ? fbot - hy : 1);
+        }
+      }
+      if (sr < 0) sr = 0;
+      if (sr >= h) sr = h - 1;
+      for (int c = 0; c < w; c++)
+        if (src->getPixel(c, sr)) g.drawPixel(x + c, y + r, SH110X_BLACK);
+    }
+    g.drawFastHLine(x, y + hy, w, SH110X_BLACK);         // the split
+  }
+
+public:
+  ChargeClockScreen(UITask* task, mesh::RTCClock* rtc) : _task(task), _rtc(rtc) { }
+
+  void reset() { _have_shown = false; _animating = false; }
+
+  bool isNight() {
+    uint32_t now = _rtc->getCurrentTime();
+    if (now < CC_MIN_VALID_EPOCH) return false;
+    DateTime dt(toLocalTime(now, _task->getPrefs()));
+    return dt.hour() >= 22 || dt.hour() < 7;
+  }
+
+  int render(DisplayDriver& display) override {
+    SH1106Display& d = (SH1106Display&) display;
+    Adafruit_SH1106G& g = d.gfx();
+    NodePrefs* prefs = _task->getPrefs();
+    bool flip = prefs->ui_charge_clock == CC_FLIP;
+
+    uint32_t now = _rtc->getCurrentTime();
+    bool valid = now >= CC_MIN_VALID_EPOCH;
+    DateTime dt(valid ? toLocalTime(now, prefs) : 0);
+    char hhmm[8] = "--:--", date[20] = "Waiting for time";
+    const char* ampm = "";
+    char digits[5] = "----";
+    if (valid) {
+      static const char* days[] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+      static const char* months[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+      formatClock(dt, prefs->ui_clock24, hhmm, sizeof(hhmm), &ampm);
+      snprintf(date, sizeof(date), "%s %s %d", days[dt.dayOfTheWeek()], months[dt.month() - 1], dt.day());
+      int h = prefs->ui_clock24 ? dt.hour() : (dt.hour() % 12 == 0 ? 12 : dt.hour() % 12);
+      snprintf(digits, sizeof(digits), "%02d%02d", h, dt.minute());
+      if (!prefs->ui_clock24 && digits[0] == '0') digits[0] = ' ';
+    }
+    if (flip && strcmp(digits, _shown) != 0) {
+      if (_have_shown && valid) {
+        memcpy(_from, _shown, 5);
+        _anim_start = millis();
+        _animating = true;
+      }
+      memcpy(_shown, digits, 5);
+      _have_shown = valid;
+    }
+    float p = 1.0f;
+    if (_animating) {
+      uint32_t el = millis() - _anim_start;
+      if (el >= CC_FLIP_ANIM_MS) _animating = false; else p = (float)el / CC_FLIP_ANIM_MS;
+    }
+
+    bool powered = board.isExternalPowered();
+    int pct = battPercent();
+    int msgs = _task->getMsgCount();
+    if (_task->unseenOnClock() > msgs) msgs = _task->unseenOnClock();
+
+    if (flip) {
+      const int cw = 22, ch = 28, gap = 2, col = 6;
+      const int bw = 4 * cw + 2 * gap + col, bh = 9 + ch + 11;
+      drift(bw, bh);
+      drawStatus(d, _x, _y, bw, powered, pct, msgs);
+      int cy = _y + 10;
+      int xs[4] = { _x, _x + cw + gap, _x + 2 * cw + gap + col, _x + 3 * cw + 2 * gap + col };
+      for (int i = 0; i < 4; i++) {
+        char to = valid ? _shown[i] : '-';
+        char from = _animating ? _from[i] : to;
+        if (to == ' ' && from == ' ') continue;            // 12-hour: no card before 10:00
+        drawCard(d, xs[i], cy, cw, ch, from, to, p);
+      }
+      int cx = _x + 2 * cw + gap + col / 2 - 1;
+      g.fillRect(cx, cy + 8, 2, 2, SH110X_WHITE);
+      g.fillRect(cx, cy + 18, 2, 2, SH110X_WHITE);
+      char line[32];
+      snprintf(line, sizeof(line), *ampm ? "%s  %s" : "%s%s", ampm, date);
+      d.setTextSize(1);
+      int lw = d.getTextWidth(line);
+      d.setCursor(_x + (bw - lw) / 2, cy + ch + 3);
+      d.print(line);
+    } else {
+      // classic: big digits, AM/PM beside them, date below
+      int16_t bx, by; uint16_t tw, th;
+      g.setFont(&EmberDigitsL);
+      g.getTextBounds(hhmm, 0, 0, &bx, &by, &tw, &th);
+      g.setFont(NULL);                                       // status row uses the built-in font
+      d.setTextSize(1);
+      int aw = *ampm ? d.getTextWidth(ampm) + 2 : 0;
+      int bw = tw + aw;
+      if (bw < 76) bw = 76;                                  // room for the status row
+      int bh = 9 + 2 + 23 + 2 + 8;
+      drift(bw, bh);
+      drawStatus(d, _x, _y, bw, powered, pct, msgs);
+      int base = _y + 11 + 23;
+      g.setFont(&EmberDigitsL);
+      g.setTextColor(SH110X_WHITE);
+      g.setCursor(_x - bx, base);
+      g.print(hhmm);
+      g.setFont(NULL);                                       // back to the built-in font
+      if (*ampm) {
+        d.setCursor(_x + tw + 2, base - 7);
+        d.print(ampm);
+      }
+      d.setTextSize(1);
+      d.setCursor(_x, base + 3);
+      d.print(date);
+    }
+    g.setFont(NULL);
+
+    if (_animating) return CC_ANIM_FRAME_MS;
+    int secs = valid ? 60 - (int)(now % 60) : 30;
+    return secs * 1000 + 200;
+  }
+
+  bool handleInput(char c) override {
+    _task->exitChargeClock();   // any button wakes to the normal screens
+    return true;
+  }
+};
+#endif
 #endif
 
 void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* node_prefs, MultiSerialInterface* serial,
@@ -2084,7 +2619,7 @@ void UITask::onChannelMessageRecv(mesh::Packet *pkt, ChannelDetails& channel_det
 
 void UITask::onQueueSizeChanged(int msgcount) {
   _msgcount = msgcount;
-#if UI_THEMES
+#if EMBER_UI
   if (curr != NULL && curr == charge_clock) {   // stay on the charging clock, just redraw
     _next_refresh = 0;
     return;
@@ -2095,18 +2630,18 @@ void UITask::onQueueSizeChanged(int msgcount) {
   }
 }
 
-#if UI_THEMES
+#if EMBER_UI
 // a fade toward the clock or toward off is interrupted: ease back up from where it is
 void UITask::cancelFadeOut() {
   if (_display == NULL || (_fade_phase != 1 && _fade_phase != 4)) return;
   _fade_phase = 3;
-  _fade_from = ((ST7789Display*)_display)->getBacklight();
+  _fade_from = ((PanelT*)_display)->getBacklight();
   _fade_start = millis();
 }
 
 void UITask::fadeInFromDark() {
   if (_display == NULL) return;
-  ((ST7789Display*)_display)->setBacklight(0);
+  ((PanelT*)_display)->setBacklight(0);
   _fade_phase = 3;
   _fade_from = 0;
   _fade_start = millis();
@@ -2126,7 +2661,7 @@ void UITask::exitChargeClock() {
 #ifdef UI_CHARGE_CLOCK
   if (_display) {
     _fade_phase = 3;                     // quick fade back up to full brightness
-    _fade_from = ((ST7789Display*)_display)->getBacklight();
+    _fade_from = ((PanelT*)_display)->getBacklight();
     _fade_start = millis();
   }
 #endif
@@ -2225,12 +2760,12 @@ void UITask::onDiscoveredContact(ContactInfo &contact, bool is_new, uint8_t path
     notify(UIEventType::newContactMessage);
   }
 
-#if UI_THEMES
+#if EMBER_UI
   ((HomeScreen *) home)->addToRecents(contact, path_len & 63, (int16_t) radio_driver.getLastRSSI());
 #else
   ((HomeScreen *) home)->addToRecents(contact);
 #endif
-#if UI_THEMES
+#if EMBER_UI
   trackHeard(contact);
   if (curr == charge_clock) _next_refresh = 0;
 #endif
@@ -2309,7 +2844,7 @@ bool UITask::isButtonPressed() const {
 
 void UITask::loop() {
   char c = 0;
-#if UI_THEMES
+#if EMBER_UI
   if ((long)(millis() - _nf_next_at) >= 0) {           // noise floor history for the Radio page
     _nf_next_at = millis() + 10000;
 #if defined(EMBER_MEM_READOUT) && defined(NRF52_PLATFORM)
@@ -2483,12 +3018,14 @@ void UITask::loop() {
 
   if (curr) curr->poll();
 
-#if UI_THEMES
+#if EMBER_UI
   if (_prefs_save_at && (int32_t)(millis() - _prefs_save_at) >= 0) {   // batched settings save
     _prefs_save_at = 0;
     the_mesh->savePrefs();
   }
   if (hasConnection()) _app_seen = true;
+#endif
+#if UI_THEMES
   if (_node_prefs->ui_theme != _applied_theme) {   // theme changed (page or CLI)
     _node_prefs->ui_theme = _applied_theme = applyUITheme(_node_prefs->ui_theme);
     _next_refresh = 0;
@@ -2496,14 +3033,19 @@ void UITask::loop() {
 #endif
 #ifdef UI_CHARGE_CLOCK
   if (_display != NULL) {
-    ST7789Display* tft = (ST7789Display*) _display;
+    PanelT* tft = (PanelT*) _display;
     if (tft->isFlipped() != (bool)_node_prefs->ui_flip) {
       tft->setFlip(_node_prefs->ui_flip);
       _next_refresh = 0;
     }
     bool powered = board.isExternalPowered();
+  #if UI_MONO
+    bool clock_ok = _node_prefs->ui_charge_clock && (powered || _node_prefs->ui_clock_batt);
+  #else
+    bool clock_ok = _node_prefs->ui_charge_clock && powered;
+  #endif
     if (curr == charge_clock) {
-      if (!powered || !_node_prefs->ui_charge_clock) {   // unplugged (or feature turned off):
+      if (!clock_ok) {                                    // unplugged (or feature turned off):
         exitChargeClock();                                // back to normal, screen times out as usual
       } else {
         _auto_off = millis() + _node_prefs->ui_auto_off_delay * 1000;   // never time out
@@ -2528,6 +3070,7 @@ void UITask::loop() {
     }
     // only work out day/night when it matters (keeps battery use identical to stock)
     bool night = (powered || curr == charge_clock) && ((ChargeClockScreen*)charge_clock)->isNight();
+    (void)clock_ok;
     uint8_t level = 255;
     // boot screen -> home: fade in, but only if the splash actually faded out (not when it was
     // replaced by the charging clock, which runs its own fade, or by a message at full brightness)
@@ -2538,7 +3081,7 @@ void UITask::loop() {
     uint32_t ft = millis() - _fade_start;
     if (_fade_phase == 1) {
       // fading the current screen out before switching to the clock
-      if (!powered) {
+      if (!clock_ok) {
         if (millis() > _auto_off) {      // came from a battery fade-out: keep going to off
           _fade_phase = 4;
           level = fadeLevel(_fade_from, 0, ft, CC_FADE_OUT_MS);
@@ -2556,7 +3099,7 @@ void UITask::loop() {
     }
     if (_fade_phase == 4) {
       // fading out before the screen switches off (battery)
-      if (powered && _node_prefs->ui_charge_clock) {
+      if (clock_ok) {
         _fade_phase = 1;                 // plugged in meanwhile: fade to the clock instead
         level = fadeLevel(_fade_from, 0, ft, CC_FADE_OUT_MS);
       } else if (ft >= CC_FADE_OUT_MS) {
@@ -2600,15 +3143,24 @@ void UITask::loop() {
       if (unread) led = breatheLevel(0, night ? 40 : 255, 1500);
       else if (!night) led = breatheLevel(0, 90, 4000);        // dark at night unless unread
       if (!_led_pwm || led != _led_level) {
+      #if defined(LED_STATE_ON) && LED_STATE_ON == 1
+        analogWrite(P_LORA_TX_LED, led);                      // LED is active-high
+      #else
         analogWrite(P_LORA_TX_LED, 255 - led);                // LED is active-low
+      #endif
         _led_pwm = true;
         _led_level = led;
       }
     } else if (_led_pwm) {
-      digitalWrite(P_LORA_TX_LED, HIGH);                      // latch "off" before handing back
+    #if defined(LED_STATE_ON) && LED_STATE_ON == 1
+      const uint8_t LED_OFF_LEVEL = LOW;
+    #else
+      const uint8_t LED_OFF_LEVEL = HIGH;
+    #endif
+      digitalWrite(P_LORA_TX_LED, LED_OFF_LEVEL);             // latch "off" before handing back
       releasePwmPin(P_LORA_TX_LED);
       pinMode(P_LORA_TX_LED, OUTPUT);
-      digitalWrite(P_LORA_TX_LED, HIGH);                      // off; TX code drives it again
+      digitalWrite(P_LORA_TX_LED, LED_OFF_LEVEL);             // off; TX code drives it again
       _led_pwm = false;
     }
   #endif
@@ -2646,16 +3198,21 @@ void UITask::loop() {
 #endif
       if (millis() > _auto_off) {
 #ifdef UI_CHARGE_CLOCK
-        if (_node_prefs->ui_charge_clock && board.isExternalPowered()) {
+      #if UI_MONO
+        bool to_clock = _node_prefs->ui_charge_clock && (board.isExternalPowered() || _node_prefs->ui_clock_batt);
+      #else
+        bool to_clock = _node_prefs->ui_charge_clock && board.isExternalPowered();
+      #endif
+        if (to_clock) {
           if (curr != charge_clock && _fade_phase != 1) {   // fade to the dim clock
             _fade_phase = 1;
-            _fade_from = ((ST7789Display*)_display)->getBacklight();
+            _fade_from = ((PanelT*)_display)->getBacklight();
             _fade_start = millis();
           }
           _auto_off = millis() + _node_prefs->ui_auto_off_delay * 1000;
         } else if (_fade_phase != 4) {        // on battery: fade out, then switch off
           _fade_phase = 4;
-          _fade_from = ((ST7789Display*)_display)->getBacklight();
+          _fade_from = ((PanelT*)_display)->getBacklight();
           _fade_start = millis();
         }
 #else

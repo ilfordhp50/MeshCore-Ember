@@ -84,7 +84,7 @@ class UITask : public AbstractUITask {
   UIScreen* home;
   UIScreen* msg_preview;
   UIScreen* curr;
-#if UI_THEMES
+#if UI_THEMES || UI_MONO
   UIScreen* charge_clock = NULL;
   uint8_t _applied_theme = 255;
   bool _was_powered = false;
@@ -147,7 +147,7 @@ public:
              BaseChatMesh* mesh, uint32_t ble_pin, const char* ver, const char* build_date);
 
   void gotoHomeScreen() { setCurrScreen(home); }
-#if UI_THEMES
+#if UI_THEMES || UI_MONO
   void enterChargeClock();
   void exitChargeClock();
   int  heardLastHour() const;
