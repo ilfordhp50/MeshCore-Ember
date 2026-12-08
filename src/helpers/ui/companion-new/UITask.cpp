@@ -443,6 +443,9 @@ class HomeScreen : public UIScreen {
     display.drawTextCentered(display.width() / 2, 18, title);
     display.setColor(UIColor::primary_txt);
     display.setTextSize(2);
+  #if UI_MONO
+    if (display.getTextWidth(value) > display.width()) display.setTextSize(1);   // e.g. "Upside down"
+  #endif
     display.drawTextCentered(display.width() / 2, 29, value);
     display.setTextSize(1);
     display.setColor(UIColor::secondary_txt);
@@ -2304,7 +2307,7 @@ class ChargeClockScreen : public UIScreen {
   // one flip card (white card, black digit); p 0..1 runs the flap over the hinge
   void drawCard(SH1106Display& d, int x, int y, int w, int h, char from, char to, float p) {
     Adafruit_SH1106G& g = d.gfx();
-    static GFXcanvas1 cf(22, 28), ct(22, 28);          // glyph scratch, 77 bytes each
+    static GFXcanvas1 cf(22, 28), ct(22, 28);          // glyph scratch, 84 bytes each
     if (w > 22) w = 22;
     if (h > 28) h = 28;
     auto glyph = [&](GFXcanvas1& c, char ch) {
@@ -2321,7 +2324,8 @@ class ChargeClockScreen : public UIScreen {
     glyph(cf, from);
     glyph(ct, to);
     int hy = h / 2;
-    g.fillRoundRect(x, y, w, h, 3, SH110X_WHITE);
+    // outlined card with white digits: solid white cards would wear the OLED unevenly
+    g.drawRoundRect(x, y, w, h, 3, SH110X_WHITE);
     // for each card row: which glyph and which of its rows shows there
     for (int r = 0; r < h; r++) {
       GFXcanvas1* src = &ct;
@@ -2341,15 +2345,17 @@ class ChargeClockScreen : public UIScreen {
       if (sr < 0) sr = 0;
       if (sr >= h) sr = h - 1;
       for (int c = 0; c < w; c++)
-        if (src->getPixel(c, sr)) g.drawPixel(x + c, y + r, SH110X_BLACK);
+        if (src->getPixel(c, sr)) g.drawPixel(x + c, y + r, SH110X_WHITE);
     }
-    g.drawFastHLine(x, y + hy, w, SH110X_BLACK);         // the split
+    g.drawFastHLine(x + 1, y + hy, w - 2, SH110X_BLACK); // the split through the digits
+    g.drawPixel(x, y + hy, SH110X_BLACK);                // notches in the card edges
+    g.drawPixel(x + w - 1, y + hy, SH110X_BLACK);
   }
 
 public:
   ChargeClockScreen(UITask* task, mesh::RTCClock* rtc) : _task(task), _rtc(rtc) { }
 
-  void reset() { _have_shown = false; _animating = false; }
+  void reset() { _have_shown = false; _animating = false; memcpy(_shown, "    ", 5); }
 
   bool isNight() {
     uint32_t now = _rtc->getCurrentTime();
@@ -3063,6 +3069,12 @@ void UITask::loop() {
       _breathe_on = false;
     }
     _was_powered = powered;
+  #if UI_MONO
+    if (_breathe_on && _breathe_until == 0 && !powered) {   // on battery: breathe 2 minutes, then
+      _breathe_until = millis() + 120000;                     // just show the filled envelope
+      if (_breathe_until == 0) _breathe_until = 1;
+    }
+  #endif
     if (_breathe_on && _breathe_until && (int32_t)(millis() - _breathe_until) >= 0) {
       _breathe_on = false;               // the phone has these; stop showing them as new
       _clock_unseen = 0;
