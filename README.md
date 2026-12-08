@@ -2,7 +2,14 @@
 
 **Ember for 128×64 mono OLED devices: clocks, a drifting standby screen and graphical pages, built on MeshCore.**
 
-This branch is Ember for the **Seeed Wio Tracker L1 family**: the Meshnology N37, Wio Tracker L1 / L1 Pro, and Wio Tracker L1 1W. They have a one-color 128×64 OLED, so this version has no color themes; it has the clock and page features. The color version for the Muzi H2T / Heltec T114 is on the [`h2t-color-themes`](../../tree/h2t-color-themes) branch.
+This branch is Ember for boards built on the **Seeed Wio Tracker L1** (nRF52840 with an SH1106 128×64 one-color OLED). Builds are named by board, not by the product it's sold in:
+
+| Board (build) | Sold as, for example |
+| --- | --- |
+| **Wio Tracker L1** | Meshnology N37, Seeed Wio Tracker L1, Wio Tracker L1 Pro |
+| **Wio Tracker L1 1W** | Seeed Wio Tracker L1 Pro 1W |
+
+There are no color themes on a one-color screen, so this version has the clock and page features. The color version for the **Heltec T114** board (sold as the Muzi H2T, among others) is on the [`h2t-color-themes`](../../tree/h2t-color-themes) branch.
 
 It's an unofficial firmware built on the MeshCore 1.19.0 companion (Bluetooth) firmware. The radio, Bluetooth, contacts and messaging are stock MeshCore, and it works with the official MeshCore apps.
 
@@ -14,13 +21,13 @@ It's an unofficial firmware built on the MeshCore 1.19.0 companion (Bluetooth) f
 
 Get the files from the [releases page](../../releases) (look for **Ember Mono**):
 
-| File | Device |
+| File | Board |
 | --- | --- |
-| `Ember-Mono-0.1-test1-N37.zip` / `.uf2` | Meshnology N37, Wio Tracker L1, L1 Pro |
-| `Ember-Mono-0.1-test1-L1-1W.zip` / `.uf2` | Wio Tracker L1 1W |
+| `Ember-Mono-0.1-WioTrackerL1.zip` / `.uf2` | Wio Tracker L1 (N37, L1, L1 Pro) |
+| `Ember-Mono-0.1-WioTrackerL1-1W.zip` / `.uf2` | Wio Tracker L1 1W |
 
 1. In the MeshCore app, use **Export Config** first and keep the file safe.
-2. Open [flasher.meshcore.io](https://flasher.meshcore.io), choose **Custom Firmware**, pick the `.zip` for your device and leave **Erase** off.
+2. Open [flasher.meshcore.io](https://flasher.meshcore.io), choose **Custom Firmware**, pick the `.zip` for your board and leave **Erase** off.
 3. Or put the device in update mode and drag the `.uf2` onto the USB drive that appears.
 
 To go back, flash the official Wio Tracker L1 companion firmware from flasher.meshcore.io the same way.
