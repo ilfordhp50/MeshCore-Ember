@@ -445,7 +445,9 @@ class HomeScreen : public UIScreen {
     display.setColor(UIColor::primary_txt);
     display.setTextSize(2);
   #if UI_MONO
-    if (display.getTextWidth(value) > display.width()) display.setTextSize(1);   // e.g. "Upside down"
+    // the built-in font is 12 px per character at size 2; measure by length, since the GFX
+    // text bounds wrap at the screen edge and never report more than the screen width
+    if ((int)strlen(value) * 12 > display.width()) display.setTextSize(1);   // e.g. "5 (fastest)"
   #endif
     display.drawTextCentered(display.width() / 2, 29, value);
     display.setTextSize(1);
